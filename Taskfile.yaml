@@ -1,0 +1,26 @@
+version: "3"
+
+tasks:
+  check:
+    desc: Everything CI runs
+    cmds:
+      - task: fmt
+      - task: vet
+      - task: test
+
+  fmt:
+    desc: Fail if any file needs gofmt
+    cmds:
+      - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+  vet:
+    cmds:
+      - go vet ./...
+
+  test:
+    cmds:
+      - go test -count=1 ./... {{.CLI_ARGS}}
+
+  tidy:
+    cmds:
+      - go mod tidy

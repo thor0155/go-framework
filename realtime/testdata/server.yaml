@@ -1,0 +1,98 @@
+# Fixture for TestConfigDecode / TestConfigOverrideBlocks: the shared NATS block
+# and a fully specified servers.realtime block (every override field set), as
+# taken from a real service. Kept here so the tests do not depend on one.
+components:
+  mq:
+    nats:
+      active: ${MQ_NATS_ACTIVE:true}
+      urls: ${MQ_NATS_URLS:nats://nats:4222} # 多個以逗號分隔
+      name: ${POD_NAME:backend} # 連線名稱，方便在 NATS 監控上辨識
+      username: ${MQ_NATS_USERNAME:}
+      password: ${MQ_NATS_PASSWORD:}
+      token: ${MQ_NATS_TOKEN:}
+      maxReconnects: ${MQ_NATS_MAX_RECONNECTS:-1} # -1 表示無限重連
+      reconnectWait: ${MQ_NATS_RECONNECT_WAIT:2s}
+      connectTimeout: ${MQ_NATS_CONNECT_TIMEOUT:2s}
+      drainTimeout: ${MQ_NATS_DRAIN_TIMEOUT:5s}
+servers:
+  realtime:
+    transport: ${REALTIME_TRANSPORT:webtransport} # webtransport | websocket (擇一)
+    node-id: ${POD_NAME:} # 空白則使用 hostname，實際 id 會再加上隨機後綴
+    webtransport:
+      host: ${REALTIME_WEBTRANSPORT_HOST}
+      port: ${REALTIME_WEBTRANSPORT_PORT:8443}
+      path: ${REALTIME_WEBTRANSPORT_PATH:/webtransport}
+      cert-file: ${REALTIME_WEBTRANSPORT_CERT_FILE:/certs/tls.crt}
+      key-file: ${REALTIME_WEBTRANSPORT_KEY_FILE:/certs/tls.key}
+      use-self-cert: ${REALTIME_WEBTRANSPORT_USE_SELF_CERT:false}
+      max-incoming-streams: ${REALTIME_WEBTRANSPORT_MAX_INCOMING_STREAMS:16}
+      accept-timeout: ${REALTIME_WEBTRANSPORT_ACCEPT_TIMEOUT:10s}
+      max-message-size: ${REALTIME_WEBTRANSPORT_MAX_MESSAGE_SIZE:1048576} # bytes
+    websocket:
+      host: ${REALTIME_WEBSOCKET_HOST}
+      port: ${REALTIME_WEBSOCKET_PORT:8081} # 獨立 port，不與 http-server 共用
+      path: ${REALTIME_WEBSOCKET_PATH:/ws}
+      cert-file: ${REALTIME_WEBSOCKET_CERT_FILE:} # 通常由 gateway 終結 TLS，留空
+      key-file: ${REALTIME_WEBSOCKET_KEY_FILE:}
+      allowed-origins: ${REALTIME_WEBSOCKET_ALLOWED_ORIGINS:*}
+      max-message-size: ${REALTIME_WEBSOCKET_MAX_MESSAGE_SIZE:1048576} # bytes
+    session:
+      send-queue-size: ${REALTIME_SESSION_SEND_QUEUE_SIZE:128}
+      max-streams: ${REALTIME_SESSION_MAX_STREAMS:8} # 含 primary stream
+      handshake-timeout: ${REALTIME_SESSION_HANDSHAKE_TIMEOUT:10s}
+      close-timeout: ${REALTIME_SESSION_CLOSE_TIMEOUT:3s}
+      datagram-queue-size: ${REALTIME_SESSION_DATAGRAM_QUEUE_SIZE:64}
+    broker:
+      driver: ${REALTIME_BROKER_DRIVER:nats} # local (單節點) | redis | nats
+      prefix: ${REALTIME_BROKER_PREFIX:ChatDemo}
+      nats: # 覆寫 components.mq.nats；active=false 時沿用共用連線
+        active: ${REALTIME_BROKER_NATS_ACTIVE} # true：以此區塊「完整」設定建立獨立連線（不與共用設定合併）
+        urls: ${REALTIME_BROKER_NATS_URLS:nats://nats:4222} # 多個以逗號分隔
+        name: ${POD_NAME:backend}
+        username: ${REALTIME_BROKER_NATS_USERNAME:}
+        password: ${REALTIME_BROKER_NATS_PASSWORD:}
+        token: ${REALTIME_BROKER_NATS_TOKEN:}
+        maxReconnects: ${REALTIME_BROKER_NATS_MAX_RECONNECTS:-1} # -1 表示無限重連
+        reconnectWait: ${REALTIME_BROKER_NATS_RECONNECT_WAIT:2s}
+        connectTimeout: ${REALTIME_BROKER_NATS_CONNECT_TIMEOUT:2s}
+        drainTimeout: ${REALTIME_BROKER_NATS_DRAIN_TIMEOUT:5s}
+      redis: # 覆寫 components.db.redis；active=false 時沿用共用連線
+        active: ${REALTIME_BROKER_REDIS_ACTIVE} # true：以此區塊「完整」設定建立獨立連線（不與共用設定合併）
+        mode: ${REALTIME_BROKER_REDIS_MODE:single} # single | cluster | sentinel
+        endpoints:
+          - ${REALTIME_BROKER_REDIS_ENDPOINTS:redis:6379}
+        username: ${REALTIME_BROKER_REDIS_USER:}
+        password: ${REALTIME_BROKER_REDIS_PASSWORD:}
+        db: ${REALTIME_BROKER_REDIS_DB:}
+        masterName: ${REALTIME_BROKER_REDIS_MASTER_NAME:mymaster}
+        maxRetries: ${REALTIME_BROKER_REDIS_MAX_RETRIES:3}
+        minRetryBackoff: ${REALTIME_BROKER_REDIS_MIN_RETRY_BACKOFF:8ms}
+        maxRetryBackoff: ${REALTIME_BROKER_REDIS_MAX_RETRY_BACKOFF:512ms}
+        poolSize: ${REALTIME_BROKER_REDIS_POOL_SIZE:20}
+        minIdleConns: ${REALTIME_BROKER_REDIS_MIN_IDLE_CONNS:5}
+        connMaxLifetime: ${REALTIME_BROKER_REDIS_CONN_MAX_LIFETIME:}
+        poolTimeout: ${REALTIME_BROKER_REDIS_POOL_TIMEOUT:30s}
+        connMaxIdleTime: ${REALTIME_BROKER_REDIS_CONN_MAX_IDLE_TIME:}
+    presence:
+      driver: ${REALTIME_PRESENCE_DRIVER:redis} # local (單節點) | redis；NATS core 無儲存，多節點請用 redis
+      prefix: ${REALTIME_PRESENCE_PREFIX:ChatDemo}
+      ttl: ${REALTIME_PRESENCE_TTL:30s}
+      heartbeat: ${REALTIME_PRESENCE_HEARTBEAT:10s}
+      redis: # 覆寫 components.db.redis；active=false 時沿用共用連線
+        active: ${REALTIME_PRESENCE_REDIS_ACTIVE:false} # true：以此區塊「完整」設定建立獨立連線（不與共用設定合併）
+        mode: ${REALTIME_PRESENCE_REDIS_MODE:single} # single | cluster | sentinel
+        endpoints:
+          - ${REALTIME_PRESENCE_REDIS_ENDPOINTS:redis:6379}
+        username: ${REALTIME_PRESENCE_REDIS_USER:}
+        password: ${REALTIME_PRESENCE_REDIS_PASSWORD:}
+        db: ${REALTIME_PRESENCE_REDIS_DB:}
+        masterName: ${REALTIME_PRESENCE_REDIS_MASTER_NAME:mymaster}
+        maxRetries: ${REALTIME_PRESENCE_REDIS_MAX_RETRIES:3}
+        minRetryBackoff: ${REALTIME_PRESENCE_REDIS_MIN_RETRY_BACKOFF:8ms}
+        maxRetryBackoff: ${REALTIME_PRESENCE_REDIS_MAX_RETRY_BACKOFF:512ms}
+        poolSize: ${REALTIME_PRESENCE_REDIS_POOL_SIZE:20}
+        minIdleConns: ${REALTIME_PRESENCE_REDIS_MIN_IDLE_CONNS:5}
+        connMaxLifetime: ${REALTIME_PRESENCE_REDIS_CONN_MAX_LIFETIME:}
+        poolTimeout: ${REALTIME_PRESENCE_REDIS_POOL_TIMEOUT:30s}
+        connMaxIdleTime: ${REALTIME_PRESENCE_REDIS_CONN_MAX_IDLE_TIME:}
+

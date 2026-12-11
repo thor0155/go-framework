@@ -1,0 +1,18 @@
+# secrets
+.env
+.secrets/
+*.pem
+*.key
+
+# go
+**/wire_gen.go
+bin/
+
+# editors / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Task runner cache
+.task/
