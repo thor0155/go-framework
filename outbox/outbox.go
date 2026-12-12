@@ -1,8 +1,13 @@
 // Package outbox is a transactional outbox: messages are written to a table in
 // the same transaction as the business change they describe, and a Worker
-// hands them to a Handler afterwards: publishing to NATS (NATSHandler) or any
+// hands them to Handlers afterwards: publishing to NATS (NATSHandler) or any
 // other processing. A message therefore exists if and only if its change
 // committed.
+//
+// A service has one outbox table, one Store for it, and one Worker whose
+// Routes send each topic to its Handler. Each route locks and handles only
+// its own topics in its own loop, so a slow or failing Handler holds back
+// its own topics and no others.
 //
 // Payloads are bytes: producer and consumer of a topic agree on the format
 // (JSON, msgpack, protobuf...) as part of the topic's schema.
@@ -30,7 +35,9 @@
 // handled, whatever the Handler does.
 //
 // Pending rows are locked with SELECT ... FOR UPDATE SKIP LOCKED, so several
-// replicas can run the Worker. Handled rows are deleted after Config.Retention.
+// replicas can run the Worker. A route hands its messages over in ID order;
+// with several replicas, batches run in parallel and the order across them is
+// not kept. Handled rows are deleted after Config.Retention.
 package outbox
 
 import (
@@ -78,12 +85,34 @@ func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 	return errors.WithStack(tx.Table(s.table).Create(m).Error)
 }
 
-// LockPending locks up to limit pending messages, oldest first, skipping rows
-// another transaction holds. tx must be a transaction.
-func (s *Store) LockPending(tx *gorm.DB, limit int) ([]*Message, error) {
+// Topics selects messages by topic: those named in Names, or with Except
+// every other one. The zero value selects none; Topics{Except: true} selects
+// all.
+type Topics struct {
+	Names  []string
+	Except bool
+}
+
+func (t Topics) where(q *gorm.DB) *gorm.DB {
+	switch {
+	case t.Except && len(t.Names) == 0:
+		return q
+	case t.Except:
+		return q.Where("topic NOT IN ?", t.Names)
+	case len(t.Names) == 0:
+		return q.Where("1 = 0")
+	default:
+		return q.Where("topic IN ?", t.Names)
+	}
+}
+
+// LockPending locks up to limit pending messages of topics, oldest first,
+// skipping rows another transaction holds. tx must be a transaction.
+func (s *Store) LockPending(tx *gorm.DB, topics Topics, limit int) ([]*Message, error) {
 	var list []*Message
-	err := tx.Table(s.table).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-		Where("published_at IS NULL").Order("id").Limit(limit).Find(&list).Error
+	q := tx.Table(s.table).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+		Where("published_at IS NULL")
+	err := topics.where(q).Order("id").Limit(limit).Find(&list).Error
 	return list, errors.WithStack(err)
 }
 

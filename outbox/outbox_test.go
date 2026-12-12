@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,10 +89,20 @@ func equal(t *testing.T, what string, got, want []string) {
 	}
 }
 
-func newWorker(db *gorm.DB, s *Store, cfg Config, h Handler) *Worker {
-	cfg.Table = s.Table()
-	return NewWorker(cfg, func() *gorm.DB { return db }, h, zap.NewNop())
+// newWorker builds a Worker whose single route takes every topic.
+func newWorker(t *testing.T, db *gorm.DB, s *Store, cfg Config, h Handler) *Worker {
+	t.Helper()
+	w, err := NewWorker(s, cfg, func() *gorm.DB { return db }, zap.NewNop(), Route{Handler: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
 }
+
+// processBatch runs one batch of the worker's only route.
+func processBatch(w *Worker) (int, error) { return w.routes[0].processBatch(context.Background()) }
+
+var all = Topics{Except: true}
 
 // recorder handles the first `ok` messages of each call (all when ok < 0)
 // and fails with err.
@@ -137,7 +148,7 @@ func TestPayloadIsStoredAsIs(t *testing.T) {
 	var got []*Message
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		got, err = s.LockPending(tx, 10)
+		got, err = s.LockPending(tx, all, 10)
 		return err
 	})
 	if err != nil || len(got) != 2 {
@@ -162,15 +173,15 @@ func TestProcessBatchHandsOverInOrderOnce(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a", "b", "c")
 	h := &recorder{ok: -1}
-	w := newWorker(db, s, Config{BatchSize: 10}, h)
+	w := newWorker(t, db, s, Config{BatchSize: 10}, h)
 
-	if n, err := w.ProcessBatch(context.Background()); err != nil || n != 3 {
+	if n, err := processBatch(w); err != nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
 	equal(t, "handled", h.seen, []string{"a", "b", "c"})
 	equal(t, "pending", pending(t, db, s), nil)
 
-	if n, err := w.ProcessBatch(context.Background()); err != nil || n != 0 {
+	if n, err := processBatch(w); err != nil || n != 0 {
 		t.Fatalf("second batch n=%d err=%v", n, err)
 	}
 	equal(t, "handled", h.seen, []string{"a", "b", "c"})
@@ -180,15 +191,15 @@ func TestProcessBatchMarksWhatTheHandlerFinished(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a", "b", "c")
 	h := &recorder{ok: 1, err: errors.New("b failed")}
-	w := newWorker(db, s, Config{BatchSize: 10}, h)
+	w := newWorker(t, db, s, Config{BatchSize: 10}, h)
 
-	if n, err := w.ProcessBatch(context.Background()); err == nil || n != 1 {
+	if n, err := processBatch(w); err == nil || n != 1 {
 		t.Fatalf("n=%d err=%v, want 1 and the error", n, err)
 	}
 	equal(t, "pending", pending(t, db, s), []string{"b", "c"})
 
 	h.ok, h.err = -1, nil
-	if n, err := w.ProcessBatch(context.Background()); err != nil || n != 2 {
+	if n, err := processBatch(w); err != nil || n != 2 {
 		t.Fatalf("retry n=%d err=%v", n, err)
 	}
 	equal(t, "handled", h.seen, []string{"a", "b", "c"})
@@ -200,7 +211,7 @@ func TestProcessBatchClampsTheHandlersCount(t *testing.T) {
 			db, s := newTable(t)
 			add(t, db, s, "a", "b")
 			h := HandlerFunc(func(context.Context, []*Message) (int, error) { return n, nil })
-			got, err := newWorker(db, s, Config{BatchSize: 10}, h).ProcessBatch(context.Background())
+			got, err := processBatch(newWorker(t, db, s, Config{BatchSize: 10}, h))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +226,7 @@ func TestDrainContinuesWhileBatchesAreFull(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a", "b", "c", "d", "e")
 	h := &recorder{ok: -1}
-	newWorker(db, s, Config{BatchSize: 2}, h).Drain(context.Background())
+	newWorker(t, db, s, Config{BatchSize: 2}, h).Drain(context.Background())
 	equal(t, "handled", h.seen, []string{"a", "b", "c", "d", "e"})
 	equal(t, "pending", pending(t, db, s), nil)
 }
@@ -228,7 +239,7 @@ func TestDrainStopsOnAnError(t *testing.T) {
 		calls++
 		return len(msgs), errors.New("logged, then stop")
 	})
-	newWorker(db, s, Config{BatchSize: 2}, h).Drain(context.Background())
+	newWorker(t, db, s, Config{BatchSize: 2}, h).Drain(context.Background())
 	if calls != 1 {
 		t.Fatalf("handler called %d times, want 1", calls)
 	}
@@ -241,14 +252,14 @@ func TestLockPendingSkipsLockedRows(t *testing.T) {
 
 	tx1 := db.Begin()
 	defer tx1.Rollback()
-	held, err := s.LockPending(tx1, 2)
+	held, err := s.LockPending(tx1, all, 2)
 	if err != nil || len(held) != 2 {
 		t.Fatalf("tx1 locked %d: %v", len(held), err)
 	}
 
 	tx2 := db.Begin()
 	defer tx2.Rollback()
-	rest, err := s.LockPending(tx2, 10)
+	rest, err := s.LockPending(tx2, all, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +280,7 @@ func TestPurgeDeletesExpiredHandledRows(t *testing.T) {
 	}
 	set("recent", now.Add(-time.Hour))
 
-	w := newWorker(db, s, Config{PurgeBatch: 2}, &recorder{ok: -1})
+	w := newWorker(t, db, s, Config{PurgeBatch: 2}, &recorder{ok: -1})
 	if n, err := w.Purge(context.Background()); err != nil || n != 3 {
 		t.Fatalf("purged %d: %v", n, err)
 	}
@@ -286,7 +297,7 @@ func TestNegativeRetentionKeepsEverything(t *testing.T) {
 	if err := db.Table(s.Table()).Where("1 = 1").Update("published_at", time.Now().Add(-365*24*time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	w := newWorker(db, s, Config{Retention: -1}, &recorder{ok: -1})
+	w := newWorker(t, db, s, Config{Retention: -1}, &recorder{ok: -1})
 	if n, err := w.Purge(context.Background()); err != nil || n != 0 || count(t, db, s) != 1 {
 		t.Fatalf("purged %d: %v", n, err)
 	}
@@ -298,7 +309,7 @@ func TestWorkerProcessesAndPurgesUntilClosed(t *testing.T) {
 	if err := db.Table(s.Table()).Where("topic = ?", "old").Update("published_at", time.Now().Add(-8*24*time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	w := newWorker(db, s, Config{Interval: 20 * time.Millisecond}, &recorder{ok: -1})
+	w := newWorker(t, db, s, Config{Interval: 20 * time.Millisecond, PurgeInterval: 20 * time.Millisecond}, &syncRecorder{})
 	go w.Start()
 	deadline := time.Now().Add(5 * time.Second)
 	for (len(pending(t, db, s)) > 0 || count(t, db, s) > 1) && time.Now().Before(deadline) {
@@ -347,4 +358,23 @@ func TestCreateAndDropTable(t *testing.T) {
 	if db.Migrator().HasTable(name) {
 		t.Fatal("table still exists")
 	}
+}
+
+// syncRecorder is a recorder safe for the Worker's concurrent loops.
+type syncRecorder struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (r *syncRecorder) Handle(_ context.Context, msgs []*Message) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen = append(r.seen, topicsOf(msgs)...)
+	return len(msgs), nil
+}
+
+func (r *syncRecorder) topics() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.seen...)
 }

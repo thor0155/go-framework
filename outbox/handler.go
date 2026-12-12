@@ -8,18 +8,19 @@ import (
 	"github.com/thor0155/go-framework/mq"
 )
 
-// Handler processes pending messages for a Worker.
+// Handler processes the pending messages of a Route.
 //
-// Handle gets up to Config.BatchSize messages in ID order and returns n: the
+// Handle gets up to the route's BatchSize messages in ID order and returns n: the
 // first n messages were handled and are marked done; the rest are handed over
 // again on a later run. A non-nil error is logged; n still counts, so a
 // Handler that failed part way reports what it finished.
 //
 // Handle runs inside the transaction that locks the messages, so other
 // replicas skip them meanwhile. A slow Handler (an HTTP call per message)
-// holds the locks and a database connection that long: give it a small
-// BatchSize. Messages are handled in order, so one that keeps failing holds
-// back those after it until it succeeds.
+// holds the locks and a database connection that long: give its route a
+// small BatchSize. A route's messages are handled in order, so one that keeps
+// failing holds back the route's later messages (not other routes') until it
+// succeeds.
 type Handler interface {
 	Handle(ctx context.Context, msgs []*Message) (n int, err error)
 }
