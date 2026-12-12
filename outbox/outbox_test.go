@@ -89,20 +89,12 @@ func equal(t *testing.T, what string, got, want []string) {
 	}
 }
 
-// newWorker builds a Worker whose single route takes every topic.
 func newWorker(t *testing.T, db *gorm.DB, s *Store, cfg Config, h Handler) *Worker {
 	t.Helper()
-	w, err := NewWorker(s, cfg, func() *gorm.DB { return db }, zap.NewNop(), Route{Handler: h})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return w
+	return NewWorker(s, cfg, func() *gorm.DB { return db }, h, zap.NewNop())
 }
 
-// processBatch runs one batch of the worker's only route.
-func processBatch(w *Worker) (int, error) { return w.routes[0].processBatch(context.Background()) }
-
-var all = Topics{Except: true}
+func processBatch(w *Worker) (int, error) { return w.ProcessBatch(context.Background()) }
 
 // recorder handles the first `ok` messages of each call (all when ok < 0)
 // and fails with err.
@@ -148,7 +140,7 @@ func TestPayloadIsStoredAsIs(t *testing.T) {
 	var got []*Message
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		got, err = s.LockPending(tx, all, 10)
+		got, err = s.LockPending(tx, 10)
 		return err
 	})
 	if err != nil || len(got) != 2 {
@@ -252,14 +244,14 @@ func TestLockPendingSkipsLockedRows(t *testing.T) {
 
 	tx1 := db.Begin()
 	defer tx1.Rollback()
-	held, err := s.LockPending(tx1, all, 2)
+	held, err := s.LockPending(tx1, 2)
 	if err != nil || len(held) != 2 {
 		t.Fatalf("tx1 locked %d: %v", len(held), err)
 	}
 
 	tx2 := db.Begin()
 	defer tx2.Rollback()
-	rest, err := s.LockPending(tx2, all, 10)
+	rest, err := s.LockPending(tx2, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
