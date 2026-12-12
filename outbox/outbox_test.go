@@ -1,8 +1,8 @@
 package outbox
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,7 +27,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// newTable creates an empty outbox table for the test and returns its store.
+// newTable creates an empty outbox table, as the package doc shows, for the
+// test and returns its store.
 func newTable(t *testing.T) (*gorm.DB, *Store) {
 	t.Helper()
 	db := mysql.DB(t)
@@ -35,13 +36,10 @@ func newTable(t *testing.T) (*gorm.DB, *Store) {
 	ddl := "CREATE TABLE " + name + ` (
 		id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
 		topic VARCHAR(64) NOT NULL,
-		payload JSON NOT NULL,
+		payload MEDIUMBLOB NOT NULL,
 		created_at DATETIME(3) NOT NULL,
 		published_at DATETIME(3) NULL,
 		INDEX (published_at))`
-	if err := db.Exec("DROP TABLE IF EXISTS " + name).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := db.Exec(ddl).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +49,8 @@ func newTable(t *testing.T) (*gorm.DB, *Store) {
 func add(t *testing.T, db *gorm.DB, s *Store, topics ...string) {
 	t.Helper()
 	err := db.Transaction(func(tx *gorm.DB) error {
-		for i, topic := range topics {
-			if err := s.Add(tx, topic, map[string]int{"n": i}); err != nil {
+		for _, topic := range topics {
+			if err := s.Add(tx, topic, []byte(`{"topic":"`+topic+`"}`)); err != nil {
 				return err
 			}
 		}
@@ -63,7 +61,7 @@ func add(t *testing.T, db *gorm.DB, s *Store, topics ...string) {
 	}
 }
 
-// pending returns the topics not yet published, in ID order.
+// pending returns the topics not yet handled, in ID order.
 func pending(t *testing.T, db *gorm.DB, s *Store) []string {
 	t.Helper()
 	var topics []string
@@ -73,27 +71,21 @@ func pending(t *testing.T, db *gorm.DB, s *Store) []string {
 	return topics
 }
 
-type fakePub struct {
-	sent     []string
-	failAt   int // the publish call (1-based) that fails; 0 never
-	calls    int
-	flushErr error
-}
-
-func (p *fakePub) Publish(subject string, _ []byte) error {
-	p.calls++
-	if p.calls == p.failAt {
-		return errors.New("publish down")
+func count(t *testing.T, db *gorm.DB, s *Store) int64 {
+	t.Helper()
+	var n int64
+	if err := db.Table(s.Table()).Count(&n).Error; err != nil {
+		t.Fatal(err)
 	}
-	p.sent = append(p.sent, subject)
-	return nil
+	return n
 }
 
-func (p *fakePub) FlushTimeout(time.Duration) error { return p.flushErr }
-
-func newWorker(db *gorm.DB, s *Store, batch int, pub Publisher) *Worker {
-	return NewWorker(Config{Table: s.Table(), BatchSize: batch},
-		func() *gorm.DB { return db }, func() Publisher { return pub }, zap.NewNop())
+func topicsOf(msgs []*Message) []string {
+	var out []string
+	for _, m := range msgs {
+		out = append(out, m.Topic)
+	}
+	return out
 }
 
 func equal(t *testing.T, what string, got, want []string) {
@@ -103,76 +95,125 @@ func equal(t *testing.T, what string, got, want []string) {
 	}
 }
 
+func newWorker(db *gorm.DB, s *Store, cfg Config, h Handler) *Worker {
+	cfg.Table = s.Table()
+	return NewWorker(cfg, func() *gorm.DB { return db }, h, zap.NewNop())
+}
+
+// recorder handles the first `ok` messages of each call (all when ok < 0)
+// and fails with err.
+type recorder struct {
+	seen []string
+	ok   int
+	err  error
+}
+
+func (r *recorder) Handle(_ context.Context, msgs []*Message) (int, error) {
+	n := len(msgs)
+	if r.ok >= 0 && r.ok < n {
+		n = r.ok
+	}
+	r.seen = append(r.seen, topicsOf(msgs[:n])...)
+	return n, r.err
+}
+
 func TestAddIsPartOfTheTransaction(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a")
 	_ = db.Transaction(func(tx *gorm.DB) error {
-		if err := s.Add(tx, "rolled-back", 1); err != nil {
+		if err := s.Add(tx, "rolled-back", []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 		return errors.New("roll back")
 	})
 	equal(t, "pending", pending(t, db, s), []string{"a"})
+}
 
-	var m Message
-	if err := db.Table(s.Table()).Take(&m).Error; err != nil {
+func TestPayloadIsStoredAsIs(t *testing.T) {
+	db, s := newTable(t)
+	binary := []byte{0x82, 0xa1, 'n', 0x01, 0xff, 0x00, 0xc0} // not UTF-8
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := s.Add(tx, "bin", binary); err != nil {
+			return err
+		}
+		return s.Add(tx, "empty", nil)
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	var payload map[string]int
-	if err := json.Unmarshal([]byte(m.Payload), &payload); err != nil || payload["n"] != 0 {
-		t.Fatalf("payload %q: %v", m.Payload, err)
+	var got []*Message
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		got, err = s.LockPending(tx, 10)
+		return err
+	})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %d: %v", len(got), err)
+	}
+	if !bytes.Equal(got[0].Payload, binary) || len(got[1].Payload) != 0 {
+		t.Fatalf("payloads %x, %x", got[0].Payload, got[1].Payload)
 	}
 }
 
-func TestPublishBatchPublishesInOrderOnce(t *testing.T) {
+func TestJSONPayloadReadableInSQL(t *testing.T) {
+	db, s := newTable(t)
+	add(t, db, s, "a")
+	var topic string
+	err := db.Table(s.Table()).Select("JSON_UNQUOTE(JSON_EXTRACT(CONVERT(payload USING utf8mb4), '$.topic'))").Scan(&topic).Error
+	if err != nil || topic != "a" {
+		t.Fatalf("topic %q: %v", topic, err)
+	}
+}
+
+func TestProcessBatchHandsOverInOrderOnce(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a", "b", "c")
-	pub := &fakePub{}
-	w := newWorker(db, s, 10, pub)
+	h := &recorder{ok: -1}
+	w := newWorker(db, s, Config{BatchSize: 10}, h)
 
-	n, err := w.PublishBatch(context.Background())
-	if err != nil || n != 3 {
+	if n, err := w.ProcessBatch(context.Background()); err != nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
-	equal(t, "sent", pub.sent, []string{"a", "b", "c"})
+	equal(t, "handled", h.seen, []string{"a", "b", "c"})
 	equal(t, "pending", pending(t, db, s), nil)
 
-	if n, err = w.PublishBatch(context.Background()); err != nil || n != 0 {
+	if n, err := w.ProcessBatch(context.Background()); err != nil || n != 0 {
 		t.Fatalf("second batch n=%d err=%v", n, err)
 	}
-	equal(t, "sent", pub.sent, []string{"a", "b", "c"})
+	equal(t, "handled", h.seen, []string{"a", "b", "c"})
 }
 
-func TestPublishBatchKeepsWhatWasSent(t *testing.T) {
+func TestProcessBatchMarksWhatTheHandlerFinished(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a", "b", "c")
-	pub := &fakePub{failAt: 2}
-	w := newWorker(db, s, 10, pub)
+	h := &recorder{ok: 1, err: errors.New("b failed")}
+	w := newWorker(db, s, Config{BatchSize: 10}, h)
 
-	if n, err := w.PublishBatch(context.Background()); err != nil || n != 1 {
-		t.Fatalf("n=%d err=%v", n, err)
+	if n, err := w.ProcessBatch(context.Background()); err == nil || n != 1 {
+		t.Fatalf("n=%d err=%v, want 1 and the error", n, err)
 	}
 	equal(t, "pending", pending(t, db, s), []string{"b", "c"})
 
-	if n, err := w.PublishBatch(context.Background()); err != nil || n != 2 {
+	h.ok, h.err = -1, nil
+	if n, err := w.ProcessBatch(context.Background()); err != nil || n != 2 {
 		t.Fatalf("retry n=%d err=%v", n, err)
 	}
-	equal(t, "sent", pub.sent, []string{"a", "b", "c"})
+	equal(t, "handled", h.seen, []string{"a", "b", "c"})
 }
 
-func TestPublishBatchMarksNothingUnconfirmed(t *testing.T) {
-	for name, pub := range map[string]Publisher{
-		"first publish fails": &fakePub{failAt: 1},
-		"flush fails":         &fakePub{flushErr: errors.New("flush timeout")},
-		"not connected":       nil,
-	} {
+func TestProcessBatchClampsTheHandlersCount(t *testing.T) {
+	for name, n := range map[string]int{"negative": -3, "too many": 99} {
 		t.Run(name, func(t *testing.T) {
 			db, s := newTable(t)
 			add(t, db, s, "a", "b")
-			if n, err := newWorker(db, s, 10, pub).PublishBatch(context.Background()); err == nil || n != 0 {
-				t.Fatalf("n=%d err=%v, want an error", n, err)
+			h := HandlerFunc(func(context.Context, []*Message) (int, error) { return n, nil })
+			got, err := newWorker(db, s, Config{BatchSize: 10}, h).ProcessBatch(context.Background())
+			if err != nil {
+				t.Fatal(err)
 			}
-			equal(t, "pending", pending(t, db, s), []string{"a", "b"})
+			if want := min(max(n, 0), 2); got != want {
+				t.Fatalf("done %d, want %d", got, want)
+			}
 		})
 	}
 }
@@ -180,10 +221,25 @@ func TestPublishBatchMarksNothingUnconfirmed(t *testing.T) {
 func TestDrainContinuesWhileBatchesAreFull(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a", "b", "c", "d", "e")
-	pub := &fakePub{}
-	newWorker(db, s, 2, pub).Drain(context.Background())
-	equal(t, "sent", pub.sent, []string{"a", "b", "c", "d", "e"})
+	h := &recorder{ok: -1}
+	newWorker(db, s, Config{BatchSize: 2}, h).Drain(context.Background())
+	equal(t, "handled", h.seen, []string{"a", "b", "c", "d", "e"})
 	equal(t, "pending", pending(t, db, s), nil)
+}
+
+func TestDrainStopsOnAnError(t *testing.T) {
+	db, s := newTable(t)
+	add(t, db, s, "a", "b", "c", "d")
+	calls := 0
+	h := HandlerFunc(func(_ context.Context, msgs []*Message) (int, error) {
+		calls++
+		return len(msgs), errors.New("logged, then stop")
+	})
+	newWorker(db, s, Config{BatchSize: 2}, h).Drain(context.Background())
+	if calls != 1 {
+		t.Fatalf("handler called %d times, want 1", calls)
+	}
+	equal(t, "pending", pending(t, db, s), []string{"c", "d"})
 }
 
 func TestLockPendingSkipsLockedRows(t *testing.T) {
@@ -203,22 +259,56 @@ func TestLockPendingSkipsLockedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var topics []string
-	for _, m := range rest {
-		topics = append(topics, m.Topic)
-	}
-	equal(t, "tx2 locked", topics, []string{"c", "d"})
+	equal(t, "tx2 locked", topicsOf(rest), []string{"c", "d"})
 }
 
-func TestWorkerRunsUntilClosed(t *testing.T) {
+func TestPurgeDeletesExpiredHandledRows(t *testing.T) {
+	db, s := newTable(t)
+	add(t, db, s, "old1", "old2", "old3", "recent", "pending")
+	now := time.Now()
+	set := func(topic string, at time.Time) {
+		if err := db.Table(s.Table()).Where("topic = ?", topic).Update("published_at", at).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, topic := range []string{"old1", "old2", "old3"} {
+		set(topic, now.Add(-8*24*time.Hour))
+	}
+	set("recent", now.Add(-time.Hour))
+
+	w := newWorker(db, s, Config{PurgeBatch: 2}, &recorder{ok: -1})
+	if n, err := w.Purge(context.Background()); err != nil || n != 3 {
+		t.Fatalf("purged %d: %v", n, err)
+	}
+	var left []string
+	if err := db.Table(s.Table()).Order("id").Pluck("topic", &left).Error; err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "left", left, []string{"recent", "pending"})
+}
+
+func TestNegativeRetentionKeepsEverything(t *testing.T) {
 	db, s := newTable(t)
 	add(t, db, s, "a")
-	pub := &fakePub{}
-	w := NewWorker(Config{Table: s.Table(), Interval: 20 * time.Millisecond},
-		func() *gorm.DB { return db }, func() Publisher { return pub }, zap.NewNop())
+	if err := db.Table(s.Table()).Where("1 = 1").Update("published_at", time.Now().Add(-365*24*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	w := newWorker(db, s, Config{Retention: -1}, &recorder{ok: -1})
+	if n, err := w.Purge(context.Background()); err != nil || n != 0 || count(t, db, s) != 1 {
+		t.Fatalf("purged %d: %v", n, err)
+	}
+}
+
+func TestWorkerProcessesAndPurgesUntilClosed(t *testing.T) {
+	db, s := newTable(t)
+	add(t, db, s, "new", "old")
+	if err := db.Table(s.Table()).Where("topic = ?", "old").Update("published_at", time.Now().Add(-8*24*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	w := newWorker(db, s, Config{Interval: 20 * time.Millisecond}, &recorder{ok: -1})
 	go w.Start()
 	deadline := time.Now().Add(5 * time.Second)
-	for len(pending(t, db, s)) > 0 && time.Now().Before(deadline) {
+	for (len(pending(t, db, s)) > 0 || count(t, db, s) > 1) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -226,5 +316,7 @@ func TestWorkerRunsUntilClosed(t *testing.T) {
 	if err := w.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "pending", pending(t, db, s), nil)
+	if len(pending(t, db, s)) != 0 || count(t, db, s) != 1 {
+		t.Fatalf("pending %v, rows %d; want new handled and old purged", pending(t, db, s), count(t, db, s))
+	}
 }
