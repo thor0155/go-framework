@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thor0155/go-framework/internal/testenv"
+	"github.com/thor0155/go-framework/testenv"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )

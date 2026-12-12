@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/thor0155/go-framework/internal/testenv"
+	"github.com/thor0155/go-framework/testenv"
 )
 
 var mysql testenv.MySQL

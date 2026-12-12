@@ -13,7 +13,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/thor0155/go-framework/authx"
-	"github.com/thor0155/go-framework/internal/testenv"
+	"github.com/thor0155/go-framework/testenv"
 )
 
 var (
