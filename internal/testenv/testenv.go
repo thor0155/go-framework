@@ -1,0 +1,145 @@
+// Package testenv starts the MySQL and Redis containers that integration
+// tests need, once per test binary and only when a test asks for one. Tests
+// that ask are skipped in -short mode and when Docker is unavailable.
+//
+//	var mysql testenv.MySQL
+//
+//	func TestMain(m *testing.M) { code := m.Run(); mysql.Stop(); os.Exit(code) }
+//
+//	func TestX(t *testing.T) { db := mysql.DB(t); ... }
+package testenv
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type env struct {
+	once sync.Once
+	c    testcontainers.Container
+	err  error
+}
+
+func (e *env) start(t *testing.T, req testcontainers.ContainerRequest, ready func(endpoint string) error) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("integration test skipped in -short mode")
+	}
+	e.once.Do(func() {
+		ctx := context.Background()
+		e.c, e.err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{ContainerRequest: req, Started: true})
+		if e.err != nil {
+			return
+		}
+		var ep string
+		if ep, e.err = e.c.Endpoint(ctx, ""); e.err == nil {
+			e.err = ready(ep)
+		}
+	})
+	if e.err != nil {
+		t.Skipf("docker unavailable: %v", e.err)
+	}
+	ep, err := e.c.Endpoint(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ep
+}
+
+func (e *env) stop() {
+	if e.c != nil {
+		_ = e.c.Terminate(context.Background())
+	}
+}
+
+// retry calls f until it succeeds or d passes.
+func retry(d time.Duration, f func() error) error {
+	deadline := time.Now().Add(d)
+	for {
+		err := f()
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// MySQL is a lazily started MySQL 8.4 container with an empty database.
+type MySQL struct{ env }
+
+func mysqlDSN(endpoint string) string {
+	return fmt.Sprintf("root:test@tcp(%s)/test?parseTime=true&loc=UTC", endpoint)
+}
+
+// DB returns a connection to the database, starting the container on first use.
+func (m *MySQL) DB(t *testing.T) *gorm.DB {
+	t.Helper()
+	ep := m.start(t, testcontainers.ContainerRequest{
+		Image:        "mysql:8.4",
+		ExposedPorts: []string{"3306/tcp"},
+		Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "test", "MYSQL_DATABASE": "test"},
+		WaitingFor:   wait.ForListeningPort("3306/tcp").WithStartupTimeout(3 * time.Minute),
+	}, func(ep string) error {
+		return retry(time.Minute, func() error {
+			db, err := open(ep)
+			if err != nil {
+				return err
+			}
+			sql, _ := db.DB()
+			defer sql.Close()
+			return sql.Ping()
+		})
+	})
+	db, err := open(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sql, err := db.DB(); err == nil {
+			_ = sql.Close()
+		}
+	})
+	return db
+}
+
+func open(endpoint string) (*gorm.DB, error) {
+	return gorm.Open(mysql.Open(mysqlDSN(endpoint)), &gorm.Config{Logger: logger.Discard})
+}
+
+// Stop removes the container, if one was started. Call it from TestMain.
+func (m *MySQL) Stop() { m.stop() }
+
+// Redis is a lazily started Redis 7 container.
+type Redis struct{ env }
+
+// Client returns a client of the server, starting the container on first use.
+func (r *Redis) Client(t *testing.T) redis.UniversalClient {
+	t.Helper()
+	ep := r.start(t, testcontainers.ContainerRequest{
+		Image:        "redis:7-alpine",
+		ExposedPorts: []string{"6379/tcp"},
+		WaitingFor:   wait.ForListeningPort("6379/tcp"),
+	}, func(ep string) error {
+		return retry(30*time.Second, func() error {
+			c := redis.NewClient(&redis.Options{Addr: ep})
+			defer c.Close()
+			return c.Ping(context.Background()).Err()
+		})
+	})
+	c := redis.NewClient(&redis.Options{Addr: ep})
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// Stop removes the container, if one was started. Call it from TestMain.
+func (r *Redis) Stop() { r.stop() }

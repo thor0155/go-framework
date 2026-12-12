@@ -1,6 +1,7 @@
 // Package httpx holds HTTP handler conventions for gin: the response
-// envelope, error-code to status mapping, handler adapter, bearer-token auth
-// middleware and Redis rate limiting.
+// envelope, error-code to status mapping, handler adapter, bearer-token and
+// internal-token middleware, path parameters and Redis rate limiting; and
+// Client, which calls another service's API that uses the same envelope.
 package httpx
 
 import (
