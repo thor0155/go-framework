@@ -382,9 +382,3 @@ func (r *syncRecorder) Handle(_ context.Context, msgs []*Message) (int, error) {
 	r.seen = append(r.seen, topicsOf(msgs)...)
 	return len(msgs), nil
 }
-
-func (r *syncRecorder) topics() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.seen...)
-}
