@@ -24,12 +24,18 @@ func RequireAuth(v *authx.Verifier) gin.HandlerFunc {
 			Error(c, err)
 			return
 		}
-		c.Set(claimsKey, claims)
+		SetClaims(c, claims)
 		c.Next()
 	}
 }
 
-// Claims returns the verified claims set by RequireAuth.
+// SetClaims stores verified claims in the context, for an auth middleware
+// other than RequireAuth; Claims, SubjectID and BySubject then read them.
+func SetClaims(c *gin.Context, claims *authx.Claims) {
+	c.Set(claimsKey, claims)
+}
+
+// Claims returns the verified claims set by RequireAuth or SetClaims.
 func Claims(c *gin.Context) *authx.Claims {
 	v, _ := c.Get(claimsKey)
 	claims, _ := v.(*authx.Claims)

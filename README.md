@@ -19,14 +19,16 @@ Requires Go 1.26+.
 | `migrator` | `migrate` subcommand for gormigrate (MySQL) and MongoDB migrations |
 | `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components |
 | `mq` | NATS connection as a lifecycle component |
+| `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (NATS or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged |
 | `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints |
-| `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, Redis rate limiting |
+| `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, path parameters, Redis rate limiting (per IP or per subject), and a client for other services' envelope APIs |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
 | `security` | Password hashing, TOTP, secret encryption, random tokens, secret files |
 | `realtime` | Transport-agnostic realtime messaging: WebSocket or WebTransport, NATS / Redis / local broker, presence ([README](realtime/README.md)) |
 | `ticker` | Run a function periodically as a lifecycle server |
 | `coroutine` | Run handlers over items phase by phase, concurrently within a phase |
+| `testenv` | For tests: MySQL and Redis containers (testcontainers) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; skipped in `-short` mode or without Docker |
 | `utils/...` | Small helpers: `cachetime`, `gormtool`, `mongotool`, `nettool`, `slicetool` |
 
 ## Getting started
@@ -216,6 +218,8 @@ go build -ldflags "-X 'github.com/thor0155/go-framework/config.appName=my-servic
 ```bash
 task check     # gofmt, go vet, go test (what CI runs)
 ```
+
+Tests that need MySQL or Redis start a container with `testenv` on first use, so they need Docker; `go test -short ./...` skips them.
 
 To work on the framework and a service together, point the service's `go.work` at a local checkout:
 

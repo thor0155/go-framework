@@ -18,8 +18,6 @@ type RouterRegistry interface {
 
 type RouterRegistries = []RouterRegistry
 
-type routerRegistryCollector []RouterRegistry
-
 func ConvGinEngineToHandler(g *gin.Engine) http.Handler {
 	return g
 }
