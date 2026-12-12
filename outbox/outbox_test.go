@@ -338,8 +338,26 @@ func TestCreateAndDropTable(t *testing.T) {
 	if fmt.Sprint(cols) != fmt.Sprint(want) {
 		t.Fatalf("columns %v, want %v", cols, want)
 	}
-	if !db.Migrator().HasIndex(name, "idx_"+name+"_published_at") {
-		t.Fatal("published_at index missing")
+	type indexCol struct {
+		Index string
+		Seq   int
+		Col   string
+	}
+	var idx []indexCol
+	err = db.Raw(`SELECT index_name AS `+"`index`"+`, seq_in_index AS seq, column_name AS col
+		FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ?
+		ORDER BY index_name, seq_in_index`, name).Scan(&idx).Error
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIdx := []indexCol{ // information_schema sorts case-insensitively
+		{"idx_" + name + "_published_at", 1, "published_at"},
+		{"idx_" + name + "_topic_published_at", 1, "topic"},
+		{"idx_" + name + "_topic_published_at", 2, "published_at"},
+		{"PRIMARY", 1, "id"},
+	}
+	if fmt.Sprint(idx) != fmt.Sprint(wantIdx) {
+		t.Fatalf("indexes %v, want %v", idx, wantIdx)
 	}
 	if err := CreateTable(db, name); err == nil {
 		t.Fatal("creating an existing table must fail, not change it")

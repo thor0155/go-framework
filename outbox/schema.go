@@ -11,6 +11,9 @@ import (
 //	Migrate:  func(tx *gorm.DB) error { return outbox.CreateTable(tx, outbox.DefaultTable) },
 //	Rollback: func(tx *gorm.DB) error { return outbox.DropTable(tx, outbox.DefaultTable) },
 //
+// The (published_at) index serves a Worker of the whole table, the
+// (topic, published_at) index a Worker of a Scope.
+//
 // What CreateTable creates never changes, so a migration that calls it gives
 // the same table whenever it runs. A later schema version will come as a
 // separate function that upgrades a version 1 table, for a new migration to
@@ -27,7 +30,8 @@ func CreateTable(tx *gorm.DB, table string) error {
 	created_at   DATETIME(3)     NOT NULL,
 	published_at DATETIME(3)     NULL,
 	PRIMARY KEY (id),
-	INDEX ` + q("idx_"+table+"_published_at") + ` (published_at)
+	INDEX ` + q("idx_"+table+"_published_at") + ` (published_at),
+	INDEX ` + q("idx_"+table+"_topic_published_at") + ` (topic, published_at)
 )`
 	return errors.WithStack(tx.Exec(ddl).Error)
 }

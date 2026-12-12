@@ -33,7 +33,8 @@
 //	  payload      MEDIUMBLOB NOT NULL,
 //	  created_at   DATETIME(3) NOT NULL,
 //	  published_at DATETIME(3) NULL,
-//	  INDEX idx_outbox_published_at (published_at)
+//	  INDEX idx_outbox_published_at (published_at),
+//	  INDEX idx_outbox_topic_published_at (topic, published_at)
 //	);
 //
 // A BLOB stores only the payload's length plus a few bytes, so MEDIUMBLOB
