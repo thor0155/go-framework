@@ -27,20 +27,13 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// newTable creates an empty outbox table, as the package doc shows, for the
-// test and returns its store.
+// newTable creates an empty outbox table with CreateTable for the test and
+// returns its store.
 func newTable(t *testing.T) (*gorm.DB, *Store) {
 	t.Helper()
 	db := mysql.DB(t)
 	name := fmt.Sprintf("outbox_t%d", tables.Add(1))
-	ddl := "CREATE TABLE " + name + ` (
-		id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-		topic VARCHAR(64) NOT NULL,
-		payload MEDIUMBLOB NOT NULL,
-		created_at DATETIME(3) NOT NULL,
-		published_at DATETIME(3) NULL,
-		INDEX (published_at))`
-	if err := db.Exec(ddl).Error; err != nil {
+	if err := CreateTable(db, name); err != nil {
 		t.Fatal(err)
 	}
 	return db, NewStore(name)
@@ -318,5 +311,40 @@ func TestWorkerProcessesAndPurgesUntilClosed(t *testing.T) {
 	}
 	if len(pending(t, db, s)) != 0 || count(t, db, s) != 1 {
 		t.Fatalf("pending %v, rows %d; want new handled and old purged", pending(t, db, s), count(t, db, s))
+	}
+}
+
+func TestCreateAndDropTable(t *testing.T) {
+	db := mysql.DB(t)
+	name := fmt.Sprintf("outbox_t%d", tables.Add(1))
+	if err := CreateTable(db, name); err != nil {
+		t.Fatal(err)
+	}
+	type column struct{ Name, Type, Nullable string }
+	var cols []column
+	err := db.Raw(`SELECT column_name AS name, column_type AS type, is_nullable AS nullable
+		FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?
+		ORDER BY ordinal_position`, name).Scan(&cols).Error
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []column{
+		{"id", "bigint unsigned", "NO"}, {"topic", "varchar(64)", "NO"}, {"payload", "mediumblob", "NO"},
+		{"created_at", "datetime(3)", "NO"}, {"published_at", "datetime(3)", "YES"},
+	}
+	if fmt.Sprint(cols) != fmt.Sprint(want) {
+		t.Fatalf("columns %v, want %v", cols, want)
+	}
+	if !db.Migrator().HasIndex(name, "idx_"+name+"_published_at") {
+		t.Fatal("published_at index missing")
+	}
+	if err := CreateTable(db, name); err == nil {
+		t.Fatal("creating an existing table must fail, not change it")
+	}
+	if err := DropTable(db, name); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasTable(name) {
+		t.Fatal("table still exists")
 	}
 }

@@ -11,7 +11,8 @@
 // reported it handled, so a crash in between hands it over again. Consumers
 // deduplicate by an ID in the payload.
 //
-// The table (DefaultTable unless configured) has this shape in MySQL 8+:
+// Create the table (DefaultTable unless configured) with CreateTable from a
+// migration of the service. Its shape in MySQL 8+:
 //
 //	CREATE TABLE outbox (
 //	  id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
