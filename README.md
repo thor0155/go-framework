@@ -18,7 +18,7 @@ Requires Go 1.26+.
 | `cmder` | cobra subcommands run as a lifecycle server |
 | `migrator` | `migrate` subcommand for gormigrate (MySQL) and MongoDB migrations |
 | `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components |
-| `mq` | NATS connection and its JetStream context as a lifecycle component; configured streams are created at start |
+| `mq` | NATS connection and its JetStream context as a lifecycle component |
 | `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged |
 | `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints |
 | `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, path parameters, Redis rate limiting (per IP or per subject), and a client for other services' envelope APIs |

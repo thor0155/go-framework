@@ -35,7 +35,8 @@ func (f HandlerFunc) Handle(ctx context.Context, msgs []*Message) (int, error) {
 // JetStreamHandler publishes each message to the JetStream subject named by
 // its topic, in order, and counts a message handled once the stream stored it
 // (its PubAck arrived within timeout; 0 means 5s). A subject no stream stores
-// fails: list the streams in the NATS configuration (mq.NatsConfig.Streams).
+// fails, and is retried on later runs: streams are infrastructure, created
+// outside the service (nats CLI, NACK on Kubernetes, Terraform).
 //
 // Each message carries the message ID msgIDPrefix + "-" + its ID, so a message
 // published again after a crash (stored, but not yet marked done) is dropped

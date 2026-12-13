@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/thor0155/go-framework/mq"
 	"github.com/thor0155/go-framework/testenv"
 	"go.uber.org/zap"
@@ -20,20 +21,22 @@ func msgs(topics ...string) []*Message {
 	return out
 }
 
-// connect returns a NatsMQ on the test server whose stream stores "ev.>".
+// connect returns a NatsMQ on the test server and creates a stream named
+// stream that stores stream.>.
 func connect(t *testing.T, stream string) mq.NatsMQ {
 	t.Helper()
-	cfg := &mq.NatsConfig{
-		Active:  true,
-		URLs:    []string{natsEnv.URL(t)},
-		Streams: []mq.StreamConfig{{Name: stream, Subjects: []string{stream + ".>"}}},
-	}
+	cfg := &mq.NatsConfig{Active: true, URLs: []string{natsEnv.URL(t)}}
 	cfg.ApplyDefaults()
 	m := mq.NewNatsMQ(cfg, zap.NewNop())
 	if err := m.Init(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
+	if _, err := m.JetStream().CreateStream(context.Background(), jetstream.StreamConfig{
+		Name: stream, Subjects: []string{stream + ".>"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return m
 }
 
