@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"gorm.io/gorm"
 )
 
@@ -16,12 +18,14 @@ var (
 		return db.Exec("CREATE TABLE seeded (id INT PRIMARY KEY)").Error
 	}}
 	redisEnv Redis
+	natsEnv  NATS
 )
 
 func TestMain(m *testing.M) {
 	code := m.Run()
 	mysqlEnv.Stop()
 	redisEnv.Stop()
+	natsEnv.Stop()
 	os.Exit(code)
 }
 
@@ -56,5 +60,20 @@ func TestRedisClient(t *testing.T) {
 	}
 	if v := redisEnv.Client(t).Get(context.Background(), "k").Val(); v != "v" {
 		t.Fatalf("got %q, want v", v)
+	}
+}
+
+func TestNATSJetStream(t *testing.T) {
+	nc, err := nats.Connect(natsEnv.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.AccountInfo(context.Background()); err != nil {
+		t.Fatalf("jetstream not enabled: %v", err)
 	}
 }

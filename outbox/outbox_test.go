@@ -25,6 +25,7 @@ var (
 func TestMain(m *testing.M) {
 	code := m.Run()
 	mysql.Stop()
+	natsEnv.Stop()
 	os.Exit(code)
 }
 

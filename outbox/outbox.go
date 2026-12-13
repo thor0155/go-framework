@@ -1,6 +1,6 @@
 // Package outbox is a transactional outbox: messages are written to a table in
 // the same transaction as the business change they describe, and a Worker
-// hands them to a Handler afterwards: publishing to NATS (NATSHandler) or any
+// hands them to a Handler afterwards: publishing to NATS JetStream (JetStreamHandler) or any
 // other processing. A message therefore exists if and only if its change
 // committed.
 //

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -32,6 +33,7 @@ import (
 const (
 	MySQLImage = "mysql:8.4"
 	RedisImage = "redis:7-alpine"
+	NATSImage  = "nats:2-alpine"
 )
 
 type env struct {
@@ -186,3 +188,40 @@ func (r *Redis) Client(t *testing.T) redis.UniversalClient {
 
 // Stop removes the container, if one was started. Call it from TestMain.
 func (r *Redis) Stop() { r.stop() }
+
+// NATS is a lazily started NATS server with JetStream enabled (in the
+// container's memory-backed filesystem; it is gone with the container).
+type NATS struct {
+	// Image is the container image; empty means NATSImage.
+	Image string
+
+	env
+}
+
+// URL returns the server's URL, nats://host:port, starting the container on
+// first use.
+func (n *NATS) URL(t *testing.T) string {
+	t.Helper()
+	image := n.Image
+	if image == "" {
+		image = NATSImage
+	}
+	ep := n.start(t, testcontainers.ContainerRequest{
+		Image:        image,
+		Cmd:          []string{"-js"},
+		ExposedPorts: []string{"4222/tcp"},
+		WaitingFor:   wait.ForLog("Server is ready"),
+	}, func(ep string) error {
+		return retry(30*time.Second, func() error {
+			c, err := nats.Connect("nats://" + ep)
+			if err == nil {
+				c.Close()
+			}
+			return err
+		})
+	})
+	return "nats://" + ep
+}
+
+// Stop removes the container, if one was started. Call it from TestMain.
+func (n *NATS) Stop() { n.stop() }
