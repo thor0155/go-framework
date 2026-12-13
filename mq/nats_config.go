@@ -19,6 +19,21 @@ type NatsConfig struct {
 	ReconnectWait  time.Duration `mapstructure:"reconnectWait"`
 	ConnectTimeout time.Duration `mapstructure:"connectTimeout"`
 	DrainTimeout   time.Duration `mapstructure:"drainTimeout"`
+	// Streams are created (or updated to this configuration) at Init. Listing
+	// any needs a server with JetStream enabled.
+	Streams []StreamConfig `mapstructure:"streams"`
+}
+
+// StreamConfig is a JetStream stream, stored on file.
+type StreamConfig struct {
+	Name string `mapstructure:"name"`
+	// Subjects the stream stores; wildcards allowed, e.g. "wallet.>".
+	Subjects []string `mapstructure:"subjects"`
+	// MaxAge drops older messages; 0 keeps them until other limits apply.
+	MaxAge time.Duration `mapstructure:"maxAge"`
+	// Duplicates is the window in which a message ID seen before is dropped;
+	// 0 means the server's default, 2 minutes.
+	Duplicates time.Duration `mapstructure:"duplicates"`
 }
 
 // ApplyDefaults fills zero durations. MaxReconnects is left alone: 0 is a

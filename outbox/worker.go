@@ -52,7 +52,7 @@ type Worker struct {
 }
 
 // NewWorker processes the messages of store with h. Pass a MysqlDB's Session
-// method as db, and for NATS NATSHandler(NATS(nats), 0) as h.
+// method as db, and for NATS JetStreamHandler(nats, "service", 0) as h.
 func NewWorker(store *Store, cfg Config, db func() *gorm.DB, h Handler, logger *zap.Logger) *Worker {
 	cfg = cfg.withDefaults()
 	name := "outbox-worker"

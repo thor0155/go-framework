@@ -7,6 +7,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/thor0155/go-framework/obj"
 	"go.uber.org/zap"
 )
@@ -21,6 +22,9 @@ type NatsMQ interface {
 	obj.Closeable
 	// Conn returns the connection; nil before Init or when inactive.
 	Conn() *nats.Conn
+	// JetStream returns the JetStream context of the connection; nil before
+	// Init or when inactive.
+	JetStream() jetstream.JetStream
 }
 
 type natsMQ struct {
@@ -28,6 +32,7 @@ type natsMQ struct {
 	cfg    *NatsConfig
 	logger *zap.Logger
 	conn   *nats.Conn
+	js     jetstream.JetStream
 }
 
 func NewNatsMQ(cfg *NatsConfig, logger *zap.Logger) NatsMQ {
@@ -39,6 +44,8 @@ func (n *natsMQ) Name() string     { return n.name }
 func (n *natsMQ) Phase() int       { return Phase }
 func (n *natsMQ) Active() bool     { return n.cfg.Active }
 func (n *natsMQ) Conn() *nats.Conn { return n.conn }
+
+func (n *natsMQ) JetStream() jetstream.JetStream { return n.js }
 
 func (n *natsMQ) Init() error {
 	if len(n.cfg.URLs) == 0 {
@@ -83,8 +90,38 @@ func (n *natsMQ) Init() error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	n.conn = conn
+	js, err := jetstream.New(conn)
+	if err != nil {
+		conn.Close()
+		return errors.WithStack(err)
+	}
+	if err := n.ensureStreams(js); err != nil {
+		conn.Close()
+		return err
+	}
+	n.conn, n.js = conn, js
 	n.logger.Info("connected", zap.String("url", conn.ConnectedUrlRedacted()))
+	return nil
+}
+
+// ensureStreams creates the configured streams, or updates them to the
+// configuration. It needs a server with JetStream enabled.
+func (n *natsMQ) ensureStreams(js jetstream.JetStream) error {
+	for _, sc := range n.cfg.Streams {
+		ctx, cancel := context.WithTimeout(context.Background(), n.cfg.ConnectTimeout)
+		_, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+			Name:       sc.Name,
+			Subjects:   sc.Subjects,
+			MaxAge:     sc.MaxAge,
+			Duplicates: sc.Duplicates,
+			Storage:    jetstream.FileStorage,
+		})
+		cancel()
+		if err != nil {
+			return errors.Wrapf(err, "nats: stream %s", sc.Name)
+		}
+		n.logger.Info("stream ready", zap.String("stream", sc.Name), zap.Strings("subjects", sc.Subjects))
+	}
 	return nil
 }
 
