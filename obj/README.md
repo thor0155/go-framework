@@ -61,7 +61,9 @@ So a dependency gets a higher phase than the code that uses it. `db` and `mq` us
 
 ## Shutting down from code
 
-`ShutdownEmitter.Shutdown(reason)` starts the same shutdown as a signal. Inject `*obj.ShutdownEmitter` into the object that decides the process is finished. `cmder` does this: when a command such as `migrate up` finishes, it calls `Shutdown("exit")`, and the process exits cleanly.
+`ShutdownEmitter.Shutdown(reason)` starts the same shutdown as a signal. Inject `*obj.ShutdownEmitter` into the object that decides the process is finished. `ShutdownEmitter.ShutdownWithError(reason, err)` does the same, and `Run` returns `err` (wrapped) once the shutdown completes, so a `main` that `log.Fatal`s the error of `Run` exits with code 1. Only the first request counts, its error included.
+
+`cmder` does this: when a command such as `migrate up` finishes, it shuts down with `"exit"`. Without the read-eval-print loop, an error cobra returns (an unknown command or flag, wrong arguments) or one the command reported with `ctx.Error` becomes the shutdown error, so the process fails instead of exiting cleanly.
 
 ## Pending work
 

@@ -163,6 +163,10 @@ func (l *Lifecycle) Run() error {
 	l.logger.Debug("waiting WaitGroup to finish")
 	wg.Wait()
 	l.logger.Info("lifecycle shutdown complete")
+	// read after the channel: ShutdownWithError sets err before sending
+	if err := l.Err(); err != nil {
+		return errors.Wrap(err, "shutdown requested with an error")
+	}
 	return nil
 }
 

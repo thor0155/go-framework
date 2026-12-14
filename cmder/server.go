@@ -37,6 +37,7 @@ type Server struct {
 	cmders                   Cmders
 	rootCmd                  *cobra.Command
 	phaseCmds                []map[string]*cobra.Command
+	runErrs                  []error // reported by the commands run without the loop
 }
 
 // Close implements [obj.Server].
@@ -50,10 +51,15 @@ func (s *Server) Name() string {
 	return s.name
 }
 
-// Start implements [obj.Server].
+// Start implements [obj.Server]. Without the read-eval-print loop it runs
+// the command of the process arguments and shuts the lifecycle down; an
+// error of cobra (an unknown command or flag, wrong arguments) or one the
+// command reported makes Lifecycle.Run return it, so the process exits
+// with an error.
 func (s *Server) Start() {
 	if err := s.handleCmders(); err != nil {
 		s.logger.Error("stopped", zap.Error(err))
+		s.lifecycleShutdownEmitter.ShutdownWithError("cmder setup", err)
 		return
 	}
 	if err := s.execute(); err != nil {
@@ -128,6 +134,7 @@ func (s *Server) handleCmders() error {
 							zap.String("cmder-handler", fmt.Sprintf("%T", cmder)),
 							zap.Error(err))
 					}
+					s.runErrs = append(s.runErrs, errs...)
 				}
 			}
 		}
@@ -165,7 +172,11 @@ func (s *Server) execute() error {
 			}
 		}
 	} else {
-		defer s.lifecycleShutdownEmitter.Shutdown("exit")
-		return s.rootCmd.Execute()
+		err := s.rootCmd.Execute()
+		if err == nil && len(s.runErrs) > 0 {
+			err = errors.Join(s.runErrs...)
+		}
+		s.lifecycleShutdownEmitter.ShutdownWithError("exit", err)
+		return err
 	}
 }
