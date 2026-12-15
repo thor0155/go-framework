@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/testenv"
 )
 
@@ -22,25 +24,19 @@ type takeRow struct {
 
 func TestTake(t *testing.T) {
 	db := mysql.DB(t)
-	if err := db.Migrator().DropTable(&takeRow{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&takeRow{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&takeRow{ID: 1, Name: "a"}).Error; err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, db.Migrator().DropTable(&takeRow{}))
+	require.NoError(t, db.AutoMigrate(&takeRow{}))
+	require.NoError(t, db.Create(&takeRow{ID: 1, Name: "a"}).Error)
 
 	got, err := Take[takeRow](db.Where("id = ?", 1))
-	if err != nil || got == nil || got.Name != "a" {
-		t.Fatalf("found: %+v %v", got, err)
-	}
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "a", got.Name)
+
 	got, err = Take[takeRow](db.Where("id = ?", 2))
-	if err != nil || got != nil {
-		t.Fatalf("missing: %+v %v", got, err)
-	}
-	if _, err = Take[takeRow](db.Where("no_such_column = 1")); err == nil {
-		t.Fatal("want the query error")
-	}
+	require.NoError(t, err)
+	assert.Nil(t, got, "a missing row is nil, not an error")
+
+	_, err = Take[takeRow](db.Where("no_such_column = 1"))
+	assert.Error(t, err, "a query error is returned")
 }

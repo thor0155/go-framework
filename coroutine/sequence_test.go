@@ -7,6 +7,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
@@ -23,10 +24,7 @@ func TestSequence(t *testing.T) {
 	corotine, err := NewSequenceCoroutine(func(m *mysequenceTask) error {
 		return m.Run()
 	})
-
-	if err != nil {
-		panic(err)
-	}
+	require.NoError(t, err)
 
 	corotine.Add(0, &mysequenceTask{
 		name:   "c",
@@ -64,7 +62,7 @@ func TestSequence(t *testing.T) {
 		defer timeoutCancel()
 		logger.Info("test start")
 		err := corotine.Invoke(timeoutCtx)
-		assert.True(t, errors.Is(err, context.DeadlineExceeded))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 		logger.Error(err.Error())
 		logger.Info("test done")
 	})
@@ -80,7 +78,7 @@ func TestSequence(t *testing.T) {
 		defer timeoutCancel()
 		logger.Info("test start")
 		err := corotine.Invoke(timeoutCtx)
-		assert.Error(t, err)
+		require.Error(t, err)
 		logger.Error(err.Error())
 		logger.Info("test done")
 	})

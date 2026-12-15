@@ -8,6 +8,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -31,49 +33,30 @@ func TestMain(m *testing.M) {
 
 func TestMySQLInitRunsOnce(t *testing.T) {
 	for range 2 {
-		db := mysqlEnv.DB(t)
 		var n int64
-		if err := db.Table("seeded").Count(&n).Error; err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, mysqlEnv.DB(t).Table("seeded").Count(&n).Error)
 	}
-	if got := inits.Load(); got != 1 {
-		t.Fatalf("Init ran %d times, want 1", got)
-	}
+	assert.EqualValues(t, 1, inits.Load(), "Init runs once")
 }
 
 func TestMySQLDefaultImage(t *testing.T) {
-	db := mysqlEnv.DB(t)
 	var version string
-	if err := db.Raw("SELECT VERSION()").Scan(&version).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(version) < 3 || version[:3] != "8.4" {
-		t.Fatalf("version %q, want 8.4", version)
-	}
+	require.NoError(t, mysqlEnv.DB(t).Raw("SELECT VERSION()").Scan(&version).Error)
+	assert.Regexp(t, `^8\.4`, version)
 }
 
 func TestRedisClient(t *testing.T) {
-	c := redisEnv.Client(t)
-	if err := c.Set(context.Background(), "k", "v", 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if v := redisEnv.Client(t).Get(context.Background(), "k").Val(); v != "v" {
-		t.Fatalf("got %q, want v", v)
-	}
+	ctx := context.Background()
+	require.NoError(t, redisEnv.Client(t).Set(ctx, "k", "v", 0).Err())
+	assert.Equal(t, "v", redisEnv.Client(t).Get(ctx, "k").Val())
 }
 
 func TestNATSJetStream(t *testing.T) {
 	nc, err := nats.Connect(natsEnv.URL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer nc.Close()
 	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.AccountInfo(context.Background()); err != nil {
-		t.Fatalf("jetstream not enabled: %v", err)
-	}
+	require.NoError(t, err)
+	_, err = js.AccountInfo(context.Background())
+	assert.NoError(t, err, "JetStream is enabled")
 }

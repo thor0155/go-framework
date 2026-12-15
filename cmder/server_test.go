@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/obj"
 	"go.uber.org/zap"
 )
@@ -42,24 +44,21 @@ func run(t *testing.T, c *testCmder, args ...string) error {
 
 func TestCommandSucceeds(t *testing.T) {
 	c := &testCmder{}
-	if err := run(t, c, "do", "--name", "x"); err != nil || !c.ran || c.name != "x" {
-		t.Fatalf("err %v, ran %v, name %q", err, c.ran, c.name)
-	}
+	require.NoError(t, run(t, c, "do", "--name", "x"))
+	assert.True(t, c.ran)
+	assert.Equal(t, "x", c.name)
 }
 
 func TestCommandReportsAnError(t *testing.T) {
 	failed := errors.New("boom")
-	if err := run(t, &testCmder{err: failed}, "do"); !errors.Is(err, failed) {
-		t.Fatalf("err = %v, want %v", err, failed)
-	}
+	assert.ErrorIs(t, run(t, &testCmder{err: failed}, "do"), failed)
 }
 
 func TestCobraErrorsFailTheProcess(t *testing.T) {
 	for _, args := range [][]string{{"do", "--nmae", "x"}, {"do", "extra"}, {"nope"}} {
 		c := &testCmder{}
-		err := run(t, c, args...)
-		if err == nil || c.ran {
-			t.Fatalf("%s: err %v, ran %v", strings.Join(args, " "), err, c.ran)
-		}
+		name := strings.Join(args, " ")
+		assert.Error(t, run(t, c, args...), name)
+		assert.False(t, c.ran, "%s: the command does not run", name)
 	}
 }

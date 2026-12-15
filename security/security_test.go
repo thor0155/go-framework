@@ -1,33 +1,32 @@
 package security
 
 import (
-	"bytes"
 	"encoding/base32"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPasswordHashAndVerify(t *testing.T) {
 	h, err := HashPassword("correct horse 1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
-		t.Fatalf("unexpected hash format: %s", h)
-	}
-	if ok, err := VerifyPassword(h, "correct horse 1"); err != nil || !ok {
-		t.Fatalf("verify correct password: ok=%v err=%v", ok, err)
-	}
-	if ok, _ := VerifyPassword(h, "wrong horse 1"); ok {
-		t.Fatal("wrong password verified")
-	}
-	if h2, _ := HashPassword("correct horse 1"); h2 == h {
-		t.Fatal("two hashes of the same password must differ (salt)")
-	}
-	if _, err := VerifyPassword("$bcrypt$xx", "x"); err == nil {
-		t.Fatal("malformed hash accepted")
-	}
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$"), "hash format: %s", h)
+
+	ok, err := VerifyPassword(h, "correct horse 1")
+	require.NoError(t, err)
+	assert.True(t, ok, "the right password")
+
+	ok, _ = VerifyPassword(h, "wrong horse 1")
+	assert.False(t, ok, "a wrong password")
+
+	h2, _ := HashPassword("correct horse 1")
+	assert.NotEqual(t, h, h2, "two hashes of the same password differ (salt)")
+
+	_, err = VerifyPassword("$bcrypt$xx", "x")
+	assert.Error(t, err, "a malformed hash")
 }
 
 func TestPasswordPolicy(t *testing.T) {
@@ -40,9 +39,7 @@ func TestPasswordPolicy(t *testing.T) {
 		strings.Repeat("a1", 65): false, // too long
 	}
 	for pw, want := range cases {
-		if got := ValidatePasswordPolicy(pw); got != want {
-			t.Errorf("policy(%q) = %v, want %v", pw, got, want)
-		}
+		assert.Equal(t, want, ValidatePasswordPolicy(pw), "policy(%q)", pw)
 	}
 }
 
@@ -60,12 +57,8 @@ func TestTOTPRFCVectors(t *testing.T) {
 	}
 	for unix, want := range vectors {
 		got, err := TOTPCode(secret, unix/TOTPPeriod)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("t=%d: got %s, want %s", unix, got, want)
-		}
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "t=%d", unix)
 	}
 }
 
@@ -76,47 +69,34 @@ func TestVerifyTOTPSkewAndStep(t *testing.T) {
 	for _, d := range []int64{-1, 0, 1} {
 		code, _ := TOTPCode(secret, cur+d)
 		step, ok := VerifyTOTP(secret, code, now)
-		if !ok || step != cur+d {
-			t.Errorf("drift %d: ok=%v step=%d", d, ok, step)
-		}
+		assert.True(t, ok, "drift %d", d)
+		assert.Equal(t, cur+d, step, "drift %d", d)
 	}
 	old, _ := TOTPCode(secret, cur-2)
-	if _, ok := VerifyTOTP(secret, old, now); ok {
-		t.Error("code two steps old accepted")
-	}
-	if _, ok := VerifyTOTP(secret, "12345", now); ok {
-		t.Error("short code accepted")
-	}
+	_, ok := VerifyTOTP(secret, old, now)
+	assert.False(t, ok, "a code two steps old")
+	_, ok = VerifyTOTP(secret, "12345", now)
+	assert.False(t, ok, "a short code")
 }
 
 func TestSecretBox(t *testing.T) {
 	key, _ := RandomBytes(32)
 	box, err := NewSecretBox(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sealed, _ := box.Seal([]byte("JBSWY3DPEHPK3PXP"))
 	opened, err := box.Open(sealed)
-	if err != nil || !bytes.Equal(opened, []byte("JBSWY3DPEHPK3PXP")) {
-		t.Fatalf("round trip failed: %v", err)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, []byte("JBSWY3DPEHPK3PXP"), opened)
+
 	sealed[len(sealed)-1] ^= 1
-	if _, err := box.Open(sealed); err == nil {
-		t.Fatal("tampered data opened")
-	}
-	if _, err := NewSecretBox(key[:16]); err == nil {
-		t.Fatal("short key accepted")
-	}
+	_, err = box.Open(sealed)
+	assert.Error(t, err, "tampered data")
+	_, err = NewSecretBox(key[:16])
+	assert.Error(t, err, "a short key")
 }
 
 func TestRandomDigits(t *testing.T) {
 	code, err := RandomDigits(6)
-	if err != nil || len(code) != 6 {
-		t.Fatalf("code=%q err=%v", code, err)
-	}
-	for _, c := range code {
-		if c < '0' || c > '9' {
-			t.Fatalf("non-digit in %q", code)
-		}
-	}
+	require.NoError(t, err)
+	assert.Regexp(t, `^[0-9]{6}$`, code)
 }
