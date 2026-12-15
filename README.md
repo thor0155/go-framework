@@ -6,7 +6,7 @@ Building blocks for Go backend services: an application lifecycle, configuration
 go get github.com/thor0155/go-framework@latest
 ```
 
-Requires Go 1.26+.
+Requires Go 1.27.5+.
 
 ## Packages
 
