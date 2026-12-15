@@ -9,35 +9,16 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/thor0155/go-framework/mq"
 	natsbroker "github.com/thor0155/go-framework/realtime/broker/nats"
 	redispresence "github.com/thor0155/go-framework/realtime/presence/redis"
 	"go.uber.org/zap"
 )
 
+// startNats returns the URL of the shared NATS server (testenv).
 func startNats(t *testing.T) string {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("skip nats integration test in short mode")
-	}
-	ctx := context.Background()
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "nats:2-alpine",
-			ExposedPorts: []string{"4222/tcp"},
-			WaitingFor:   wait.ForListeningPort("4222/tcp"),
-		},
-		Started: true,
-	})
-	if err != nil {
-		t.Skipf("docker unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
-	ep, err := c.Endpoint(ctx, "nats")
-	require.NoError(t, err)
-	return ep
+	return natsEnv.URL(t)
 }
 
 // newNatsNode: NATS broker (via the mq component) + redis presence, the

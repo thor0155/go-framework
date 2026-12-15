@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestClientSendsJSONAndDecodesData(t *testing.T) {
@@ -27,15 +28,13 @@ func TestClientSendsJSONAndDecodesData(t *testing.T) {
 
 	c := NewClient(srv.URL+"/", time.Second, WithInternalToken("s3cret"))
 	var out struct{ Balance int64 }
-	if err := c.Do(context.Background(), http.MethodPost, "/internal/v1/x", map[string]any{"amount": 5}, &out); err != nil {
-		t.Fatal(err)
-	}
-	if got.method != "POST" || got.path != "/internal/v1/x" || got.token != "s3cret" || got.ctype != "application/json" {
-		t.Fatalf("request %+v", got)
-	}
-	if got.body["amount"] != float64(5) || out.Balance != 42 {
-		t.Fatalf("body %v, out %+v", got.body, out)
-	}
+	require.NoError(t, c.Do(context.Background(), http.MethodPost, "/internal/v1/x", map[string]any{"amount": 5}, &out))
+	assert.Equal(t, "POST", got.method)
+	assert.Equal(t, "/internal/v1/x", got.path)
+	assert.Equal(t, "s3cret", got.token)
+	assert.Equal(t, "application/json", got.ctype)
+	assert.Equal(t, map[string]any{"amount": float64(5)}, got.body)
+	assert.EqualValues(t, 42, out.Balance)
 }
 
 func TestClientWithoutBodyOrOut(t *testing.T) {
@@ -45,12 +44,8 @@ func TestClientWithoutBodyOrOut(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	if err := NewClient(srv.URL, time.Second).Do(context.Background(), http.MethodGet, "/", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if ctype != "" {
-		t.Fatalf("a request without a body sent Content-Type %q", ctype)
-	}
+	require.NoError(t, NewClient(srv.URL, time.Second).Do(context.Background(), http.MethodGet, "/", nil, nil))
+	assert.Empty(t, ctype, "a request without a body sends no Content-Type")
 }
 
 func TestClientErrors(t *testing.T) {
@@ -83,17 +78,16 @@ func TestClientErrors(t *testing.T) {
 
 	err := do("/conflict")
 	r, ok := AsRefused(errors.Wrap(err, "wrapped"))
-	if !ok || r.Status != 409 || r.Code != "Conflict" || r.Message != "already credited" {
-		t.Fatalf("conflict: %v", err)
-	}
-	if !strings.Contains(err.Error(), "409 Conflict: already credited") {
-		t.Fatalf("conflict message: %v", err)
-	}
+	require.True(t, ok, "conflict is a refusal: %v", err)
+	assert.Equal(t, 409, r.Status)
+	assert.Equal(t, "Conflict", r.Code)
+	assert.Equal(t, "already credited", r.Message)
+	assert.ErrorContains(t, err, "409 Conflict: already credited")
 
-	err = do("/plain404")
-	if r, ok := AsRefused(err); !ok || r.Code != "" || r.Message != "404 page not found" {
-		t.Fatalf("plain 404: %v", err)
-	}
+	r, ok = AsRefused(do("/plain404"))
+	require.True(t, ok, "plain 404 is a refusal")
+	assert.Empty(t, r.Code)
+	assert.Equal(t, "404 page not found", r.Message)
 
 	for path, want := range map[string]string{
 		"/bad-gateway": "502 upstream down",
@@ -102,15 +96,14 @@ func TestClientErrors(t *testing.T) {
 		"/slow":        "Client.Timeout",
 	} {
 		err := do(path)
-		if _, refused := AsRefused(err); err == nil || refused || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%s: %v, want an unknown outcome containing %q", path, err, want)
-		}
+		assert.ErrorContains(t, err, want, path)
+		_, refused := AsRefused(err)
+		assert.False(t, refused, "%s: an unknown outcome, not a refusal", path)
 	}
 
 	srv.Close()
-	if err := do("/conflict"); err == nil {
-		t.Fatal("want a connection error")
-	} else if _, refused := AsRefused(err); refused {
-		t.Fatalf("a connection error is not a refusal: %v", err)
-	}
+	err = do("/conflict")
+	require.Error(t, err, "a connection error")
+	_, refused := AsRefused(err)
+	assert.False(t, refused, "a connection error is not a refusal")
 }

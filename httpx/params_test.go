@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/authx"
 	"github.com/thor0155/go-framework/errorx"
 )
@@ -20,32 +22,28 @@ func TestPathUint64(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if id != 42 {
-				t.Errorf("id = %d", id)
-			}
+			assert.EqualValues(t, 42, id)
 			c.Status(http.StatusOK)
 			return nil
 		}))
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != want {
-			t.Errorf("%s: %d, want %d (%s)", path, w.Code, want, w.Body)
-		}
+		assert.Equal(t, want, w.Code, "%s: %s", path, w.Body)
 	}
 }
 
 func TestSetClaims(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	if _, err := SubjectID(c); errorx.GetCode(err) != errorx.ErrorCodeUnauthorized {
-		t.Fatalf("without claims: %v", err)
-	}
+	_, err := SubjectID(c)
+	assert.Equal(t, errorx.ErrorCodeUnauthorized, errorx.GetCode(err), "without claims")
+
 	SetClaims(c, &authx.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "7"}})
-	if id, err := SubjectID(c); err != nil || id != 7 {
-		t.Fatalf("id=%d err=%v", id, err)
-	}
+	id, err := SubjectID(c)
+	require.NoError(t, err)
+	assert.EqualValues(t, 7, id)
+
 	SetClaims(c, &authx.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "x"}})
-	if _, err := SubjectID(c); errorx.GetCode(err) != errorx.ErrorCodeInvalidToken {
-		t.Fatalf("bad subject: %v", err)
-	}
+	_, err = SubjectID(c)
+	assert.Equal(t, errorx.ErrorCodeInvalidToken, errorx.GetCode(err), "a subject that is not a number")
 }

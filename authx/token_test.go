@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/errorx"
 )
 
@@ -21,9 +23,7 @@ func (m memStore) SetVersion(_ context.Context, s string, v uint32) error { m[s]
 func newPair(t *testing.T, store TokenVersionStore, aud string) (*Issuer, *Verifier) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return NewIssuer(priv, "test-iss", aud, time.Minute), NewVerifier(pub, "test-iss", aud, store)
 }
 
@@ -31,19 +31,14 @@ func TestIssueAndVerify(t *testing.T) {
 	store := memStore{"42": 3}
 	iss, ver := newPair(t, store, "player")
 	tok, exp, err := iss.Issue("42", 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if time.Until(exp) <= 0 {
-		t.Fatal("expiry in the past")
-	}
+	require.NoError(t, err)
+	assert.True(t, exp.After(time.Now()), "the expiry is ahead")
 	c, err := ver.Verify(context.Background(), tok)
-	if err != nil {
-		t.Fatalf("verify: %v", err)
-	}
-	if id, _ := c.SubjectID(); id != 42 || c.TokenVersion != 3 {
-		t.Fatalf("claims: %+v", c)
-	}
+	require.NoError(t, err)
+	id, err := c.SubjectID()
+	require.NoError(t, err)
+	assert.EqualValues(t, 42, id)
+	assert.EqualValues(t, 3, c.TokenVersion)
 }
 
 func TestVerifyRejects(t *testing.T) {
@@ -54,43 +49,37 @@ func TestVerifyRejects(t *testing.T) {
 	// token version bumped (ban / password reset)
 	tok, _, _ := iss.Issue("42", 3)
 	store["42"] = 4
-	if _, err := ver.Verify(ctx, tok); errorx.GetCode(err) != errorx.ErrorCodeInvalidToken {
-		t.Errorf("bumped version: %v", err)
-	}
+	_, err := ver.Verify(ctx, tok)
+	assert.Equal(t, errorx.ErrorCodeInvalidToken, errorx.GetCode(err), "bumped version")
 	// version missing from the store: fail closed
 	delete(store, "42")
-	if _, err := ver.Verify(ctx, tok); errorx.GetCode(err) != errorx.ErrorCodeInvalidToken {
-		t.Errorf("missing version: %v", err)
-	}
+	_, err = ver.Verify(ctx, tok)
+	assert.Equal(t, errorx.ErrorCodeInvalidToken, errorx.GetCode(err), "missing version")
 	store["42"] = 3
 
 	// expired
 	iss.now = func() time.Time { return time.Now().Add(-2 * time.Minute) }
 	old, _, _ := iss.Issue("42", 3)
 	iss.now = time.Now
-	if _, err := ver.Verify(ctx, old); errorx.GetCode(err) != errorx.ErrorCodeTokenExpired {
-		t.Errorf("expired: %v", err)
-	}
+	_, err = ver.Verify(ctx, old)
+	assert.Equal(t, errorx.ErrorCodeTokenExpired, errorx.GetCode(err), "expired")
 
 	// admin token presented to a player verifier
 	adminIss, _ := newPair(t, store, "admin")
 	adminIss.key = iss.key // same key, different audience
 	adminTok, _, _ := adminIss.Issue("42", 3)
-	if _, err := ver.Verify(ctx, adminTok); errorx.GetCode(err) != errorx.ErrorCodeInvalidToken {
-		t.Errorf("wrong audience: %v", err)
-	}
+	_, err = ver.Verify(ctx, adminTok)
+	assert.Equal(t, errorx.ErrorCodeInvalidToken, errorx.GetCode(err), "wrong audience")
 
 	// signed by another key
 	otherIss, _ := newPair(t, store, "player")
 	forged, _, _ := otherIss.Issue("42", 3)
-	if _, err := ver.Verify(ctx, forged); errorx.GetCode(err) != errorx.ErrorCodeInvalidToken {
-		t.Errorf("foreign key: %v", err)
-	}
+	_, err = ver.Verify(ctx, forged)
+	assert.Equal(t, errorx.ErrorCodeInvalidToken, errorx.GetCode(err), "foreign key")
 
 	// garbage and alg=none
 	for _, bad := range []string{"", "abc.def.ghi", "eyJhbGciOiJub25lIn0.eyJzdWIiOiI0MiJ9."} {
-		if _, err := ver.Verify(ctx, bad); errorx.GetCode(err) != errorx.ErrorCodeInvalidToken {
-			t.Errorf("garbage %q: %v", bad, err)
-		}
+		_, err := ver.Verify(ctx, bad)
+		assert.Equal(t, errorx.ErrorCodeInvalidToken, errorx.GetCode(err), "garbage %q", bad)
 	}
 }

@@ -1,7 +1,8 @@
-// Package testenv starts the MySQL and Redis containers that integration
-// tests need (testcontainers), once per test binary and only when a test asks
-// for one. Tests that ask are skipped in -short mode and when Docker is
-// unavailable.
+// Package testenv starts the MySQL, Redis and NATS containers that
+// integration tests need, once per test binary and only when a test asks for
+// one. The containers come from the testcontainers modules (mysql, redis,
+// nats), which wait until the server is ready. Tests that ask are skipped in
+// -short mode and when Docker is unavailable.
 //
 //	var mysql = testenv.MySQL{Init: migrate} // zero value: mysql:8.4, empty database
 //
@@ -15,15 +16,14 @@ package testenv
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
+	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
+	tcnats "github.com/testcontainers/testcontainers-go/modules/nats"
+	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -36,41 +36,28 @@ const (
 	NATSImage  = "nats:2-alpine"
 )
 
+// env is a container started on first use and shared by the tests.
 type env struct {
 	once sync.Once
 	c    testcontainers.Container
-	err  error // the container did not start: tests skip
-	fail error // it started but did not get ready: tests fail
+	addr string // how to reach it: a DSN or a URL
+	err  error  // it did not start or get ready: tests fail
 }
 
-func (e *env) start(t *testing.T, req testcontainers.ContainerRequest, ready func(endpoint string) error) string {
+// start runs the container once, with run returning it and its address, and
+// returns the address. It skips the test in -short mode and when Docker is
+// unavailable.
+func (e *env) start(t *testing.T, run func(ctx context.Context) (testcontainers.Container, string, error)) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test skipped in -short mode")
 	}
-	e.once.Do(func() {
-		ctx := context.Background()
-		e.c, e.err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{ContainerRequest: req, Started: true})
-		if e.err != nil {
-			return
-		}
-		ep, err := e.c.Endpoint(ctx, "")
-		if err == nil {
-			err = ready(ep)
-		}
-		e.fail = err
-	})
+	testcontainers.SkipIfProviderIsNotHealthy(t)
+	e.once.Do(func() { e.c, e.addr, e.err = run(context.Background()) })
 	if e.err != nil {
-		t.Skipf("docker unavailable: %v", e.err)
+		t.Fatal(e.err)
 	}
-	if e.fail != nil {
-		t.Fatalf("%s: %v", req.Image, e.fail)
-	}
-	ep, err := e.c.Endpoint(context.Background(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ep
+	return e.addr
 }
 
 func (e *env) stop() {
@@ -79,16 +66,11 @@ func (e *env) stop() {
 	}
 }
 
-// retry calls f until it succeeds or d passes.
-func retry(d time.Duration, f func() error) error {
-	deadline := time.Now().Add(d)
-	for {
-		err := f()
-		if err == nil || time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(500 * time.Millisecond)
+func image(set, def string) string {
+	if set == "" {
+		return def
 	}
+	return set
 }
 
 // MySQL is a lazily started MySQL container with an empty database named
@@ -103,54 +85,43 @@ type MySQL struct {
 	env
 }
 
-// mysqlDSN is the data source name of the database at endpoint.
-func mysqlDSN(endpoint string) string {
-	return fmt.Sprintf("root:test@tcp(%s)/test?parseTime=true&loc=UTC&charset=utf8mb4", endpoint)
-}
-
 // DB returns a connection to the database, starting the container on first
 // use. The connection is closed when the test ends.
 func (m *MySQL) DB(t *testing.T) *gorm.DB {
 	t.Helper()
-	image := m.Image
-	if image == "" {
-		image = MySQLImage
-	}
-	ep := m.start(t, testcontainers.ContainerRequest{
-		Image:        image,
-		ExposedPorts: []string{"3306/tcp"},
-		Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "test", "MYSQL_DATABASE": "test"},
-		WaitingFor:   wait.ForListeningPort("3306/tcp").WithStartupTimeout(3 * time.Minute),
-	}, func(ep string) error {
-		// the port opens before MySQL accepts logins (init runs a temporary server)
-		db, err := open(ep)
+	dsn := m.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
+		c, err := tcmysql.Run(ctx, image(m.Image, MySQLImage),
+			tcmysql.WithUsername("root"), tcmysql.WithPassword("test"), tcmysql.WithDatabase("test"))
 		if err != nil {
-			return err
+			return c, "", err
 		}
-		sql, _ := db.DB()
-		defer sql.Close()
-		if err := retry(time.Minute, sql.Ping); err != nil {
-			return err
+		dsn, err := c.ConnectionString(ctx, "parseTime=true", "loc=UTC", "charset=utf8mb4")
+		if err != nil || m.Init == nil {
+			return c, dsn, err
 		}
-		if m.Init != nil {
-			return m.Init(db)
+		db, err := open(dsn)
+		if err != nil {
+			return c, "", err
 		}
-		return nil
+		defer closeDB(db)
+		return c, dsn, m.Init(db)
 	})
-	db, err := open(ep)
+	db, err := open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if sql, err := db.DB(); err == nil {
-			_ = sql.Close()
-		}
-	})
+	t.Cleanup(func() { closeDB(db) })
 	return db
 }
 
-func open(endpoint string) (*gorm.DB, error) {
-	return gorm.Open(mysql.Open(mysqlDSN(endpoint)), &gorm.Config{Logger: logger.Discard})
+func open(dsn string) (*gorm.DB, error) {
+	return gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Discard})
+}
+
+func closeDB(db *gorm.DB) {
+	if sql, err := db.DB(); err == nil {
+		_ = sql.Close()
+	}
 }
 
 // Stop removes the container, if one was started. Call it from TestMain.
@@ -168,20 +139,19 @@ type Redis struct {
 // The client is closed when the test ends.
 func (r *Redis) Client(t *testing.T) redis.UniversalClient {
 	t.Helper()
-	image := r.Image
-	if image == "" {
-		image = RedisImage
-	}
-	ep := r.start(t, testcontainers.ContainerRequest{
-		Image:        image,
-		ExposedPorts: []string{"6379/tcp"},
-		WaitingFor:   wait.ForListeningPort("6379/tcp"),
-	}, func(ep string) error {
-		c := redis.NewClient(&redis.Options{Addr: ep})
-		defer c.Close()
-		return retry(30*time.Second, func() error { return c.Ping(context.Background()).Err() })
+	url := r.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
+		c, err := tcredis.Run(ctx, image(r.Image, RedisImage))
+		if err != nil {
+			return c, "", err
+		}
+		url, err := c.ConnectionString(ctx)
+		return c, url, err
 	})
-	c := redis.NewClient(&redis.Options{Addr: ep})
+	opts, err := redis.ParseURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := redis.NewClient(opts)
 	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
@@ -202,25 +172,14 @@ type NATS struct {
 // first use.
 func (n *NATS) URL(t *testing.T) string {
 	t.Helper()
-	image := n.Image
-	if image == "" {
-		image = NATSImage
-	}
-	ep := n.start(t, testcontainers.ContainerRequest{
-		Image:        image,
-		Cmd:          []string{"-js"},
-		ExposedPorts: []string{"4222/tcp"},
-		WaitingFor:   wait.ForLog("Server is ready"),
-	}, func(ep string) error {
-		return retry(30*time.Second, func() error {
-			c, err := nats.Connect("nats://" + ep)
-			if err == nil {
-				c.Close()
-			}
-			return err
-		})
+	return n.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
+		c, err := tcnats.Run(ctx, image(n.Image, NATSImage)) // the module enables JetStream (-js)
+		if err != nil {
+			return c, "", err
+		}
+		url, err := c.ConnectionString(ctx)
+		return c, url, err
 	})
-	return "nats://" + ep
 }
 
 // Stop removes the container, if one was started. Call it from TestMain.

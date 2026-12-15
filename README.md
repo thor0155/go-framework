@@ -28,7 +28,7 @@ Requires Go 1.26+.
 | `realtime` | Transport-agnostic realtime messaging: WebSocket or WebTransport, NATS / Redis / local broker, presence ([README](realtime/README.md)) |
 | `ticker` | Run a function periodically as a lifecycle server |
 | `coroutine` | Run handlers over items phase by phase, concurrently within a phase |
-| `testenv` | For tests: MySQL, Redis and NATS (JetStream) containers (testcontainers) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; skipped in `-short` mode or without Docker |
+| `testenv` | For tests: MySQL, Redis and NATS (JetStream) containers (the testcontainers modules) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; skipped in `-short` mode or without Docker |
 | `utils/...` | Small helpers: `cachetime`, `gormtool`, `mongotool`, `nettool`, `slicetool` |
 
 ## Getting started
@@ -219,7 +219,7 @@ go build -ldflags "-X 'github.com/thor0155/go-framework/config.appName=my-servic
 task check     # gofmt, go vet, go test (what CI runs)
 ```
 
-Tests that need MySQL, Redis or NATS start a container with `testenv` on first use, so they need Docker; `go test -short ./...` skips them.
+Tests that need MySQL, Redis or NATS start a container with `testenv` on first use, so they need Docker; `go test -short ./...` skips them. Tests assert with testify (`require` and `assert`) rather than helpers of their own.
 
 To work on the framework and a service together, point the service's `go.work` at a local checkout:
 

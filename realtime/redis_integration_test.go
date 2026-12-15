@@ -8,35 +8,19 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	redisbroker "github.com/thor0155/go-framework/realtime/broker/redis"
 	"github.com/thor0155/go-framework/realtime/presence"
 	redispresence "github.com/thor0155/go-framework/realtime/presence/redis"
 	"go.uber.org/zap"
 )
 
+// startRedis returns the address of the shared Redis server (testenv),
+// emptied for the test.
 func startRedis(t *testing.T) string {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("skip redis integration test in short mode")
-	}
-	ctx := context.Background()
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "redis:7-alpine",
-			ExposedPorts: []string{"6379/tcp"},
-			WaitingFor:   wait.ForListeningPort("6379/tcp"),
-		},
-		Started: true,
-	})
-	if err != nil {
-		t.Skipf("docker unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
-	ep, err := c.Endpoint(ctx, "")
-	require.NoError(t, err)
-	return ep
+	c := redisEnv.Client(t)
+	require.NoError(t, c.FlushAll(context.Background()).Err())
+	return c.(*goredis.Client).Options().Addr
 }
 
 // newRedisNode builds a node with its own redis client, like a separate pod.

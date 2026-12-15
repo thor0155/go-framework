@@ -5,41 +5,31 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTicksUntilClosed(t *testing.T) {
 	var n atomic.Int32
 	l := New("test", 5*time.Millisecond, func(context.Context) { n.Add(1) })
-	if l.Name() != "test" {
-		t.Fatalf("name %q", l.Name())
-	}
+	assert.Equal(t, "test", l.Name())
 	done := make(chan struct{})
 	go func() { l.Start(); close(done) }()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for n.Load() < 3 {
-		if time.Now().After(deadline) {
-			t.Fatalf("only %d ticks", n.Load())
+	require.Eventually(t, func() bool { return n.Load() >= 3 }, 2*time.Second, time.Millisecond, "three ticks")
+	require.NoError(t, l.Close(context.Background()))
+	require.Eventually(t, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if err := l.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("Start did not return after Close")
-	}
+	}, time.Second, time.Millisecond, "Start returns after Close")
 	after := n.Load()
-	time.Sleep(20 * time.Millisecond)
-	if n.Load() != after {
-		t.Fatal("ticked after Close")
-	}
-	// Close is idempotent
-	if err := l.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	assert.Never(t, func() bool { return n.Load() != after }, 20*time.Millisecond, time.Millisecond, "no tick after Close")
+	assert.NoError(t, l.Close(context.Background()), "Close is idempotent")
 }
 
 // Close waits for a running tick, whose context is cancelled.
@@ -58,12 +48,8 @@ func TestCloseWaitsForRunningTick(t *testing.T) {
 	})
 	go l.Start()
 	<-started
-	if err := l.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !cancelled.Load() {
-		t.Fatal("Close returned before the tick finished")
-	}
+	require.NoError(t, l.Close(context.Background()))
+	assert.True(t, cancelled.Load(), "Close returns once the tick finished")
 }
 
 func TestCloseHonoursContext(t *testing.T) {
@@ -80,8 +66,6 @@ func TestCloseHonoursContext(t *testing.T) {
 	<-started
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := l.Close(ctx); err == nil {
-		t.Fatal("want a timeout error while the tick is stuck")
-	}
+	assert.Error(t, l.Close(ctx), "a timeout while the tick is stuck")
 	close(block)
 }
