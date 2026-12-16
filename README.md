@@ -173,6 +173,15 @@ func ProvideRouterRegistries(h *Hello) httpserver.RouterRegistries {
 
 `db.MysqlDB` comes from `db.ProvideSet`. Wire builds every object before the lifecycle runs, and the MySQL connection only opens in `Init`. So keep the `db.MysqlDB` and call `Session()` when a request arrives; a `*gorm.DB` taken in a constructor would be nil. Every server also answers `/healthz`, `/readyz` and `/livez`.
 
+For a transaction that concurrent requests can contend on, use `db.Transaction` in place of `gorm.DB.Transaction`: it runs the whole transaction again when MySQL rolls it back for a deadlock (1213) or a lock wait timeout (1205), three tries in all by default, waiting with exponential backoff and jitter ([cenkalti/backoff](https://github.com/cenkalti/backoff)) in between. The function may run more than once, so it must have no effect outside the transaction; inside a transaction already, it runs once and the error goes up to the outermost one.
+
+```go
+err := db.Transaction(h.mysql.Session().WithContext(ctx), func(tx *gorm.DB) error {
+	// lock, read, write
+	return nil
+})
+```
+
 ### configs/server.yaml
 
 ```yaml
