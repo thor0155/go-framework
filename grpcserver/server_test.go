@@ -1,0 +1,232 @@
+package grpcserver_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/thor0155/go-framework/errorx"
+	"github.com/thor0155/go-framework/grpcserver"
+	"github.com/thor0155/go-framework/grpcx"
+	"go.uber.org/zap/zaptest"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	testpb "google.golang.org/grpc/interop/grpc_testing"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+const token = "s3cret"
+
+const codeInsufficient errorx.ErrorCode = "InsufficientBalance"
+
+func init() { grpcx.RegisterCode(codeInsufficient, codes.FailedPrecondition) }
+
+// testService answers UnaryCall by the request's fill_username flag and
+// response_size: 0 ok, 1 NotFound, 2 an application code, 3 an internal
+// error, 4 a panic, 5 blocks until the call ends, 6 a refusal from an
+// upstream service, passed on.
+type testService struct {
+	testpb.UnimplementedTestServiceServer
+}
+
+func (testService) UnaryCall(ctx context.Context, req *testpb.SimpleRequest) (*testpb.SimpleResponse, error) {
+	switch req.GetResponseSize() {
+	case 1:
+		return nil, errorx.NotFoundError
+	case 2:
+		return nil, errorx.Errorf(codeInsufficient, "balance too low")
+	case 3:
+		return nil, errors.New("db is down: secret detail")
+	case 4:
+		panic("boom")
+	case 5:
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case 6:
+		return nil, &grpcx.Refused{Status: codes.NotFound, ErrorCode: "PlayerNotFound", Message: "no such player"}
+	}
+	return &testpb.SimpleResponse{Username: "ok"}, nil
+}
+
+type registry struct{}
+
+func (registry) Register(s grpc.ServiceRegistrar) { testpb.RegisterTestServiceServer(s, testService{}) }
+
+// start serves a server with the internal token on an in-memory listener
+// and returns it with a dialer for clients.
+func start(t *testing.T) (*grpcserver.GrpcServer, func(...grpc.DialOption) *grpcx.ClientConn) {
+	t.Helper()
+	srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{registry{}},
+		grpcserver.Interceptors{
+			Unary:  []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor(token)},
+			Stream: []grpc.StreamServerInterceptor{grpcx.InternalTokenStreamServerInterceptor(token)},
+		}, zaptest.NewLogger(t))
+	require.NoError(t, err)
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Server().Serve(lis) }()
+	t.Cleanup(func() { srv.Server().Stop() })
+	dial := func(opts ...grpc.DialOption) *grpcx.ClientConn {
+		opts = append([]grpc.DialOption{grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		})}, opts...)
+		cc, err := grpcx.Dial("test", "passthrough:///bufnet", time.Second, opts...)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = cc.Close(context.Background()) })
+		return cc
+	}
+	return srv, dial
+}
+
+func call(t *testing.T, cc *grpcx.ClientConn, kind int32) (*testpb.SimpleResponse, error) {
+	t.Helper()
+	return testpb.NewTestServiceClient(cc).UnaryCall(context.Background(), &testpb.SimpleRequest{ResponseSize: kind})
+}
+
+func TestUnaryCall(t *testing.T) {
+	_, dial := start(t)
+	cc := dial(grpcx.WithInternalToken(token))
+
+	t.Run("ok", func(t *testing.T) {
+		res, err := call(t, cc, 0)
+		require.NoError(t, err)
+		assert.Equal(t, "ok", res.GetUsername())
+	})
+
+	refusals := []struct {
+		name   string
+		kind   int32
+		status codes.Code
+		code   errorx.ErrorCode
+	}{
+		{"errorx code", 1, codes.NotFound, errorx.ErrorCodeNotFound},
+		{"registered application code", 2, codes.FailedPrecondition, codeInsufficient},
+		{"refusal passed on", 6, codes.NotFound, "PlayerNotFound"},
+	}
+	for _, tc := range refusals {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := call(t, cc, tc.kind)
+			r, ok := grpcx.AsRefused(err)
+			require.True(t, ok, "want a refusal, got %v", err)
+			assert.Equal(t, tc.status, r.Status)
+			assert.Equal(t, tc.code, r.ErrorCode)
+			assert.Equal(t, tc.code, errorx.GetCode(err))
+		})
+	}
+
+	unknown := []struct {
+		name   string
+		kind   int32
+		status codes.Code
+	}{
+		{"internal error hides its message", 3, codes.Internal},
+		{"panic", 4, codes.Internal},
+		{"client timeout", 5, codes.DeadlineExceeded},
+	}
+	for _, tc := range unknown {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := call(t, cc, tc.kind)
+			require.Error(t, err)
+			_, refused := grpcx.AsRefused(err)
+			assert.False(t, refused, "the outcome is unknown: %v", err)
+			st, _ := status.FromError(err)
+			assert.Equal(t, tc.status, st.Code())
+			assert.NotContains(t, err.Error(), "secret detail")
+		})
+	}
+
+	t.Run("serves after a panic", func(t *testing.T) {
+		_, err := call(t, cc, 0)
+		require.NoError(t, err)
+	})
+}
+
+func TestInternalToken(t *testing.T) {
+	_, dial := start(t)
+
+	for name, opts := range map[string][]grpc.DialOption{
+		"missing": nil,
+		"wrong":   {grpcx.WithInternalToken("guess")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := call(t, dial(opts...), 0)
+			r, ok := grpcx.AsRefused(err)
+			require.True(t, ok, "want a refusal, got %v", err)
+			assert.Equal(t, codes.PermissionDenied, r.Status)
+			assert.Equal(t, errorx.ErrorCodeForbidden, r.ErrorCode)
+		})
+	}
+
+	t.Run("health needs no token", func(t *testing.T) {
+		res, err := healthpb.NewHealthClient(dial()).Check(context.Background(), &healthpb.HealthCheckRequest{})
+		require.NoError(t, err)
+		assert.Equal(t, healthpb.HealthCheckResponse_SERVING, res.GetStatus())
+	})
+}
+
+func TestEmptyTokenRejectsEveryCall(t *testing.T) {
+	srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{registry{}},
+		grpcserver.Interceptors{Unary: []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor("")}},
+		zaptest.NewLogger(t))
+	require.NoError(t, err)
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Server().Serve(lis) }()
+	t.Cleanup(func() { srv.Server().Stop() })
+	cc, err := grpcx.Dial("test", "passthrough:///bufnet", time.Second, grpcx.WithInternalToken(""),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cc.Close(context.Background()) })
+
+	_, err = call(t, cc, 0)
+	r, ok := grpcx.AsRefused(err)
+	require.True(t, ok, "want a refusal, got %v", err)
+	assert.Equal(t, codes.PermissionDenied, r.Status)
+}
+
+func TestClose(t *testing.T) {
+	srv, dial := start(t)
+	cc := dial(grpcx.WithInternalToken(token))
+	_, err := call(t, cc, 0) // connected
+	require.NoError(t, err)
+
+	// a call in flight finishes before the server stops
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		_, err := testpb.NewTestServiceClient(cc).UnaryCall(ctx, &testpb.SimpleRequest{ResponseSize: 5})
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // let the call reach the handler
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, srv.Close(ctx))
+	st, _ := status.FromError(<-done)
+	assert.Equal(t, codes.DeadlineExceeded, st.Code(), "the call ran to its own deadline")
+
+	_, err = call(t, cc, 0)
+	require.Error(t, err)
+	_, refused := grpcx.AsRefused(err)
+	assert.False(t, refused)
+}
+
+func TestCloseCutsOffWhenTheContextEnds(t *testing.T) {
+	srv, dial := start(t)
+	cc := dial(grpcx.WithInternalToken(token))
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = testpb.NewTestServiceClient(cc).UnaryCall(ctx, &testpb.SimpleRequest{ResponseSize: 5})
+	}()
+	time.Sleep(100 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	require.NoError(t, srv.Close(ctx))
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
