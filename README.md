@@ -1,6 +1,6 @@
 # go-framework
 
-Building blocks for Go backend services: an application lifecycle, configuration, data stores, an HTTP server and conventions, authentication, security primitives and a realtime messaging framework. Packages are wired together with [Wire](https://github.com/google/wire).
+Building blocks for Go backend services: an application lifecycle, configuration, data stores, an HTTP server and conventions, a gRPC server and conventions, authentication, security primitives and a realtime messaging framework. Packages are wired together with [Wire](https://github.com/google/wire).
 
 ```bash
 go get github.com/thor0155/go-framework@latest
@@ -22,6 +22,8 @@ Requires Go 1.27.5+.
 | `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged |
 | `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints |
 | `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, path parameters, Redis rate limiting (per IP or per subject), and a client for other services' envelope APIs |
+| `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown |
+| `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
 | `security` | Password hashing, TOTP, secret encryption, random tokens, secret files |
@@ -182,6 +184,35 @@ err := db.Transaction(h.mysql.Session().WithContext(ctx), func(tx *gorm.DB) erro
 })
 ```
 
+### gRPC services
+
+For service-to-service APIs, `grpcserver` serves every `grpcserver.ServiceRegistry` provided as `grpcserver.ServiceRegistries`, after the default interceptors and the application's `grpcserver.Interceptors`:
+
+```go
+func (h *Wallets) Register(s grpc.ServiceRegistrar) { walletv1.RegisterWalletServiceServer(s, h) }
+
+func ProvideServiceRegistries(w *Wallets) grpcserver.ServiceRegistries {
+	return grpcserver.ServiceRegistries{w}
+}
+
+func ProvideInterceptors(cfg *Config) grpcserver.Interceptors {
+	return grpcserver.Interceptors{Unary: []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor(cfg.InternalToken)}}
+}
+```
+
+A handler returns errors as an HTTP handler does: an error with a code registered for gRPC (the generic ones are; add an application's with `grpcx.RegisterCode`) reaches the client with the matching status, its errorx code and its message. Any other error is logged, and the client gets `Internal` and "internal error". The health service (`grpc.health.v1`) answers without the internal token and reports `NOT_SERVING` once the server is closing.
+
+On the client, `grpcx.Dial` returns a connection to add to the lifecycle's objects, so it closes with it:
+
+```go
+cc, err := grpcx.Dial("platform", "dns:///platform:9090", 5*time.Second, grpcx.WithInternalToken(token))
+wallets := walletv1.NewWalletServiceClient(cc)
+```
+
+An error from a call is either a `*grpcx.Refused` (the server did not apply the call; `errorx.GetCode` reads its code) or an unknown outcome (unavailable, timeout, internal error): the call may have been applied, so retry it idempotently or compensate, as with `httpx.Client`.
+
+A Kubernetes ClusterIP Service balances connections, not calls, and a gRPC connection lasts. The server therefore closes each connection after `maxConnectionAge` (30 minutes by default), and its clients connect again. With a headless Service and a `dns:///` target, `Dial` spreads calls over every pod instead (round robin).
+
 ### configs/server.yaml
 
 ```yaml
@@ -207,6 +238,12 @@ components:
 servers:
   http-server:
     port: ${HTTP_SERVER_PORT:8080}
+  grpc-server: # with grpcserver.ProvideSet
+    port: ${GRPC_SERVER_PORT:9090}
+    reflection: ${GRPC_REFLECTION:false} # for grpcurl; it describes every service
+    # maxRecvMsgSize: 4194304          # bytes, gRPC's default
+    # maxConnectionAge: 30m            # then clients connect again (load balancing)
+    # maxConnectionAgeGrace: 30s
 ```
 
 `${NAME:default}` reads an environment variable and falls back to the default. Stores with `active: false` are not registered with the lifecycle.

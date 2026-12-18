@@ -1,0 +1,85 @@
+package grpcx
+
+import (
+	"context"
+	"time"
+
+	"github.com/cockroachdb/errors"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+// internalToken sends the internal token with every call.
+type internalToken string
+
+func (t internalToken) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{AuthorizationKey: "Bearer " + string(t)}, nil
+}
+
+// RequireTransportSecurity is false: calls stay inside the cluster network.
+func (internalToken) RequireTransportSecurity() bool { return false }
+
+// WithInternalToken sends the shared secret the server's
+// InternalTokenUnaryServerInterceptor checks.
+func WithInternalToken(token string) grpc.DialOption {
+	return grpc.WithPerRPCCredentials(internalToken(token))
+}
+
+// TimeoutUnaryClientInterceptor bounds a call that has no deadline yet.
+func TimeoutUnaryClientInterceptor(timeout time.Duration) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		if _, ok := ctx.Deadline(); !ok && timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		return invoker(ctx, method, req, reply, cc, opts...)
+	}
+}
+
+// ErrorUnaryClientInterceptor turns a call's error into a *Refused or an
+// unknown outcome with FromStatus.
+func ErrorUnaryClientInterceptor() grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		return FromStatus(method, invoker(ctx, method, req, reply, cc, opts...))
+	}
+}
+
+// roundRobin spreads calls over every address the target resolves to: with
+// a "dns:///" target and a headless Kubernetes Service, over every pod. With
+// a ClusterIP Service it resolves to one address, and the connection stays
+// on the pod it reached until the server ends it (see grpcserver's
+// maxConnectionAge).
+const roundRobin = `{"loadBalancingConfig":[{"round_robin":{}}]}`
+
+// ClientConn is a client connection that closes with the lifecycle
+// (obj.Closeable).
+type ClientConn struct {
+	*grpc.ClientConn
+	name string
+}
+
+// Name implements obj.Object.
+func (c *ClientConn) Name() string { return c.name }
+
+// Close implements obj.Closeable.
+func (c *ClientConn) Close(context.Context) error { return c.ClientConn.Close() }
+
+// Dial creates a connection to target (e.g. "dns:///platform:9090") named
+// name in the lifecycle: plaintext, round robin over the target's addresses,
+// each unary call bounded by timeout unless its context has a deadline, and
+// errors turned into *Refused or unknown outcomes. opts come after these, so
+// WithInternalToken and other options add to them. It does not connect
+// until the first call.
+func Dial(name, target string, timeout time.Duration, opts ...grpc.DialOption) (*ClientConn, error) {
+	all := append([]grpc.DialOption{
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(roundRobin),
+		grpc.WithChainUnaryInterceptor(ErrorUnaryClientInterceptor(), TimeoutUnaryClientInterceptor(timeout)),
+	}, opts...)
+	cc, err := grpc.NewClient(target, all...)
+	if err != nil {
+		return nil, errors.Wrapf(err, "grpc client %s", name)
+	}
+	return &ClientConn{ClientConn: cc, name: "grpc-client-" + name}, nil
+}
