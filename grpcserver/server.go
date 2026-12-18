@@ -56,7 +56,7 @@ var _ obj.Server = (*GrpcServer)(nil)
 
 // New builds the server. Interceptors, outermost first: logging (one line
 // per call when it ends, health checks skipped), panic recovery
-// (codes.Internal), errors to statuses (grpcx.ToStatus; internal errors
+// (codes.Internal), errors to statuses (grpcx.ToStatusError; internal errors
 // logged), protovalidate (codes.InvalidArgument for a request that breaks
 // its rules), then the application's.
 func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, logger *zap.Logger) (*GrpcServer, error) {

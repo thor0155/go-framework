@@ -32,13 +32,13 @@ func RegisterCode(code errorx.ErrorCode, c codes.Code) {
 	grpcByCode[code] = c
 }
 
-// ToStatus turns err into a status error. An error that already is a status
+// ToStatusError turns err into a status error. An error that already is a status
 // passes through; an error with a registered errorx code becomes that code's
 // gRPC code, with the errorx code in an ErrorInfo detail (reason) and the
 // error's message; any other error is internal (ok is false): the caller
-// gets codes.Internal and "internal error", and the caller of ToStatus logs
+// gets codes.Internal and "internal error", and the caller of ToStatusError logs
 // err.
-func ToStatus(err error) (st error, ok bool) {
+func ToStatusError(err error) (st error, ok bool) {
 	if err == nil {
 		return nil, true
 	}
@@ -107,13 +107,13 @@ var refusedCodes = map[codes.Code]errorx.ErrorCode{
 	codes.Unimplemented:      errorx.ErrorCodeFailure,
 }
 
-// FromStatus turns a call's error into a *Refused when the server refused
+// FromStatusError turns a call's error into a *Refused when the server refused
 // the call, keeping the errorx code of its ErrorInfo (or one derived from
 // the gRPC code); any other error is an unknown outcome: the call may or may
 // not have been applied, so the caller retries it idempotently or
 // compensates. It is returned wrapped with the method, and status.FromError
 // still reads it.
-func FromStatus(method string, err error) error {
+func FromStatusError(method string, err error) error {
 	if err == nil {
 		return nil
 	}

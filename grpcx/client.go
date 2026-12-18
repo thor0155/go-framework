@@ -38,10 +38,10 @@ func TimeoutUnaryClientInterceptor(timeout time.Duration) grpc.UnaryClientInterc
 }
 
 // ErrorUnaryClientInterceptor turns a call's error into a *Refused or an
-// unknown outcome with FromStatus.
+// unknown outcome with FromStatusError.
 func ErrorUnaryClientInterceptor() grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		return FromStatus(method, invoker(ctx, method, req, reply, cc, opts...))
+		return FromStatusError(method, invoker(ctx, method, req, reply, cc, opts...))
 	}
 }
 

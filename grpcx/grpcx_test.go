@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-func TestToStatus(t *testing.T) {
+func TestToStatusError(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
@@ -27,19 +27,19 @@ func TestToStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			st, ok := grpcx.ToStatus(tc.err)
+			st, ok := grpcx.ToStatusError(tc.err)
 			assert.Equal(t, tc.ok, ok)
 			assert.Equal(t, tc.code, status.Code(st))
 		})
 	}
-	st, ok := grpcx.ToStatus(nil)
+	st, ok := grpcx.ToStatusError(nil)
 	assert.NoError(t, st)
 	assert.True(t, ok)
 }
 
-func TestFromStatusRoundTrip(t *testing.T) {
-	st, _ := grpcx.ToStatus(errorx.Errorf(errorx.ErrorCodeInvalidRequest, "amount must be positive"))
-	err := grpcx.FromStatus("/svc/Call", st)
+func TestFromStatusErrorRoundTrip(t *testing.T) {
+	st, _ := grpcx.ToStatusError(errorx.Errorf(errorx.ErrorCodeInvalidRequest, "amount must be positive"))
+	err := grpcx.FromStatusError("/svc/Call", st)
 	r, ok := grpcx.AsRefused(err)
 	require.True(t, ok)
 	assert.Equal(t, codes.InvalidArgument, r.Status)
@@ -47,19 +47,19 @@ func TestFromStatusRoundTrip(t *testing.T) {
 	assert.Equal(t, "amount must be positive", r.Message)
 }
 
-func TestFromStatusWithoutErrorInfo(t *testing.T) {
-	r, ok := grpcx.AsRefused(grpcx.FromStatus("/svc/Call", status.Error(codes.AlreadyExists, "dup")))
+func TestFromStatusErrorWithoutErrorInfo(t *testing.T) {
+	r, ok := grpcx.AsRefused(grpcx.FromStatusError("/svc/Call", status.Error(codes.AlreadyExists, "dup")))
 	require.True(t, ok)
 	assert.Equal(t, errorx.ErrorCodeConflict, r.ErrorCode)
 }
 
-func TestFromStatusUnknownOutcome(t *testing.T) {
+func TestFromStatusErrorUnknownOutcome(t *testing.T) {
 	for _, c := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded, codes.Internal, codes.Unknown, codes.Canceled} {
-		err := grpcx.FromStatus("/svc/Call", status.Error(c, "x"))
+		err := grpcx.FromStatusError("/svc/Call", status.Error(c, "x"))
 		_, refused := grpcx.AsRefused(err)
 		assert.False(t, refused, c.String())
 		assert.Equal(t, c, status.Code(err), "the status is still readable")
 		assert.Contains(t, err.Error(), "/svc/Call")
 	}
-	assert.NoError(t, grpcx.FromStatus("/svc/Call", nil))
+	assert.NoError(t, grpcx.FromStatusError("/svc/Call", nil))
 }

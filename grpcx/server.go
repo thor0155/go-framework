@@ -13,24 +13,24 @@ import (
 )
 
 // ErrorUnaryServerInterceptor turns the errors handlers return into statuses
-// with ToStatus, and logs the internal ones, whose message the caller does
+// with ToStatusError, and logs the internal ones, whose message the caller does
 // not get.
 func ErrorUnaryServerInterceptor(log *zap.Logger) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		resp, err := handler(ctx, req)
-		return resp, toStatusLogged(log, info.FullMethod, err)
+		return resp, toStatusErrorLogged(log, info.FullMethod, err)
 	}
 }
 
 // ErrorStreamServerInterceptor is ErrorUnaryServerInterceptor for streams.
 func ErrorStreamServerInterceptor(log *zap.Logger) grpc.StreamServerInterceptor {
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		return toStatusLogged(log, info.FullMethod, handler(srv, ss))
+		return toStatusErrorLogged(log, info.FullMethod, handler(srv, ss))
 	}
 }
 
-func toStatusLogged(log *zap.Logger, method string, err error) error {
-	st, ok := ToStatus(err)
+func toStatusErrorLogged(log *zap.Logger, method string, err error) error {
+	st, ok := ToStatusError(err)
 	if !ok {
 		log.Error("internal error", zap.String("grpc.method", method), zap.Error(err))
 	}
