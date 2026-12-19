@@ -70,9 +70,13 @@ func TestNATSJetStream(t *testing.T) {
 // silent is a container whose logs never say it is ready.
 type silent struct{ wait.StrategyTarget }
 
-func (silent) Logs(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
+func (silent) Logs(context.Context) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
 
-func (silent) State(context.Context) (*container.State, error) { return &container.State{Running: true}, nil }
+func (silent) State(context.Context) (*container.State, error) {
+	return &container.State{Running: true}, nil
+}
 
 // The modules' 60-second wait becomes StartupTimeout.
 func TestStartupTimeout(t *testing.T) {
