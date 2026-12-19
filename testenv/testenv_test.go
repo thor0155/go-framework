@@ -2,14 +2,20 @@ package testenv
 
 import (
 	"context"
+	"io"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/gorm"
 )
 
@@ -59,4 +65,25 @@ func TestNATSJetStream(t *testing.T) {
 	require.NoError(t, err)
 	_, err = js.AccountInfo(context.Background())
 	assert.NoError(t, err, "JetStream is enabled")
+}
+
+// silent is a container whose logs never say it is ready.
+type silent struct{ wait.StrategyTarget }
+
+func (silent) Logs(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
+
+func (silent) State(context.Context) (*container.State, error) { return &container.State{Running: true}, nil }
+
+// The modules' 60-second wait becomes StartupTimeout.
+func TestStartupTimeout(t *testing.T) {
+	defer func(d time.Duration) { StartupTimeout = d }(StartupTimeout)
+	StartupTimeout = 200 * time.Millisecond
+	req := &testcontainers.GenericContainerRequest{}
+	require.NoError(t, testcontainers.WithWaitStrategy(wait.ForLog("ready")).Customize(req))
+	require.NoError(t, startupTimeout().Customize(req))
+
+	start := time.Now()
+	err := req.WaitingFor.WaitUntilReady(context.Background(), silent{})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), 10*time.Second, "waited StartupTimeout, not 60 seconds")
 }

@@ -18,12 +18,14 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 	tcnats "github.com/testcontainers/testcontainers-go/modules/nats"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
+	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -35,6 +37,23 @@ const (
 	RedisImage = "redis:7-alpine"
 	NATSImage  = "nats:2-alpine"
 )
+
+// StartupTimeout is how long a container may take to get ready. The modules
+// wait 60 seconds, which a fresh MySQL can exceed on Docker Desktop while
+// several test binaries start theirs at once.
+var StartupTimeout = 3 * time.Minute
+
+// startupTimeout gives the module's wait strategy StartupTimeout. The
+// modules set a wait.ForAll with a 60-second deadline; another strategy is
+// left as it is.
+func startupTimeout() testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		if ms, ok := req.WaitingFor.(*wait.MultiStrategy); ok {
+			ms.WithDeadline(StartupTimeout)
+		}
+		return nil
+	}
+}
 
 // env is a container started on first use and shared by the tests.
 type env struct {
@@ -90,7 +109,7 @@ type MySQL struct {
 func (m *MySQL) DB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := m.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
-		c, err := tcmysql.Run(ctx, image(m.Image, MySQLImage),
+		c, err := tcmysql.Run(ctx, image(m.Image, MySQLImage), startupTimeout(),
 			tcmysql.WithUsername("root"), tcmysql.WithPassword("test"), tcmysql.WithDatabase("test"))
 		if err != nil {
 			return c, "", err
@@ -140,7 +159,7 @@ type Redis struct {
 func (r *Redis) Client(t *testing.T) redis.UniversalClient {
 	t.Helper()
 	url := r.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
-		c, err := tcredis.Run(ctx, image(r.Image, RedisImage))
+		c, err := tcredis.Run(ctx, image(r.Image, RedisImage), startupTimeout())
 		if err != nil {
 			return c, "", err
 		}
@@ -173,7 +192,7 @@ type NATS struct {
 func (n *NATS) URL(t *testing.T) string {
 	t.Helper()
 	return n.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
-		c, err := tcnats.Run(ctx, image(n.Image, NATSImage)) // the module enables JetStream (-js)
+		c, err := tcnats.Run(ctx, image(n.Image, NATSImage), startupTimeout()) // the module enables JetStream (-js)
 		if err != nil {
 			return c, "", err
 		}
