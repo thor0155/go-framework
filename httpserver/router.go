@@ -8,6 +8,7 @@ import (
 	"github.com/gin-contrib/requestid"
 	ginzap "github.com/gin-contrib/zap"
 	"github.com/gin-gonic/gin"
+	"github.com/thor0155/go-framework/metrics"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -30,13 +31,15 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		log.Error("invalid trusted proxies", zap.Error(err))
 	}
+	// outermost, so a request a recovery turned into a 500 counts as one
+	r.Use(metrics.Gin(quietPaths...))
 	r.Use(gin.Recovery())
 	r.Use(securityHeaders)
 	r.Use(requestid.New())
 	r.Use(ginzap.GinzapWithConfig(log, &ginzap.Config{
 		TimeFormat: time.RFC3339,
 		UTC:        false,
-		SkipPaths:  healthPaths,
+		SkipPaths:  quietPaths,
 		Context: func(ctx *gin.Context) []zapcore.Field {
 			var fields []zapcore.Field
 
@@ -70,6 +73,7 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 
 	root := r.Group("/")
 	registerHealth(root)
+	root.GET(metrics.Path, gin.WrapH(metrics.Handler()))
 	for _, router := range routerRegistries {
 		router.Register(root)
 	}

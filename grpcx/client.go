@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/thor0155/go-framework/metrics"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -68,14 +69,18 @@ func (c *ClientConn) Close(context.Context) error { return c.ClientConn.Close() 
 // Dial creates a connection to target (e.g. "dns:///platform:9090") named
 // name in the lifecycle: plaintext, round robin over the target's addresses,
 // each unary call bounded by timeout unless its context has a deadline, and
-// errors turned into *Refused or unknown outcomes. opts come after these, so
+// errors turned into *Refused or unknown outcomes; calls, codes and times
+// are counted (package metrics). opts come after these, so
 // WithInternalToken and other options add to them. It does not connect
 // until the first call.
 func Dial(name, target string, timeout time.Duration, opts ...grpc.DialOption) (*ClientConn, error) {
 	all := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(roundRobin),
-		grpc.WithChainUnaryInterceptor(ErrorUnaryClientInterceptor(), TimeoutUnaryClientInterceptor(timeout)),
+		// metrics innermost: they see the call's own status, before
+		// ErrorUnaryClientInterceptor turns it into an error of errorx
+		grpc.WithChainUnaryInterceptor(ErrorUnaryClientInterceptor(), TimeoutUnaryClientInterceptor(timeout), metrics.GRPCClient().UnaryClientInterceptor()),
+		grpc.WithChainStreamInterceptor(metrics.GRPCClient().StreamClientInterceptor()),
 	}, opts...)
 	cc, err := grpc.NewClient(target, all...)
 	if err != nil {

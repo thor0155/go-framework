@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/errorx"
@@ -229,4 +230,75 @@ func TestCloseCutsOffWhenTheContextEnds(t *testing.T) {
 	start := time.Now()
 	require.NoError(t, srv.Close(ctx))
 	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+// value is the sum of the default registry's series of family name whose
+// labels include want; ok is false when none is there.
+func value(t *testing.T, name string, want map[string]string) (v float64, ok bool) {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+	series:
+		for _, m := range f.GetMetric() {
+			labels := map[string]string{}
+			for _, l := range m.GetLabel() {
+				labels[l.GetName()] = l.GetValue()
+			}
+			for k, w := range want {
+				if labels[k] != w {
+					continue series
+				}
+			}
+			ok = true
+			if c := m.GetCounter(); c != nil {
+				v += c.GetValue()
+			}
+			if h := m.GetHistogram(); h != nil {
+				v += float64(h.GetSampleCount())
+			}
+		}
+	}
+	return v, ok
+}
+
+func TestMetrics(t *testing.T) {
+	_, dial := start(t)
+	cc := dial(grpcx.WithInternalToken(token))
+	method := func(code string) map[string]string {
+		return map[string]string{"grpc_service": "grpc.testing.TestService", "grpc_method": "UnaryCall", "grpc_code": code}
+	}
+
+	t.Run("every method is there before its first call", func(t *testing.T) {
+		_, ok := value(t, "grpc_server_handled_total", map[string]string{"grpc_method": "EmptyCall", "grpc_code": "OK"})
+		assert.True(t, ok)
+	})
+
+	for _, tc := range []struct {
+		name string
+		kind int32
+		code string
+	}{
+		{"ok", 0, "OK"},
+		{"refusal", 1, "NotFound"},
+		{"panic", 4, "Internal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _ := value(t, "grpc_server_handled_total", method(tc.code))
+			client, _ := value(t, "grpc_client_handled_total", method(tc.code))
+			timed, _ := value(t, "grpc_server_handling_seconds", method(""))
+			_, _ = call(t, cc, tc.kind)
+
+			got, _ := value(t, "grpc_server_handled_total", method(tc.code))
+			assert.Equal(t, server+1, got, "server")
+			// the client counts the call's own code, not the error it becomes
+			got, _ = value(t, "grpc_client_handled_total", method(tc.code))
+			assert.Equal(t, client+1, got, "client")
+			got, _ = value(t, "grpc_server_handling_seconds", method(""))
+			assert.Equal(t, timed+1, got, "handling time")
+		})
+	}
 }

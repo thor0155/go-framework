@@ -20,10 +20,11 @@ Requires Go 1.27.5+.
 | `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components |
 | `mq` | NATS connection and its JetStream context as a lifecycle component |
 | `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged |
-| `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints |
+| `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints, request metrics at `/metrics` |
 | `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, path parameters, Redis rate limiting (per IP or per subject), and a client for other services' envelope APIs |
-| `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown |
-| `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle |
+| `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (metrics, logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown |
+| `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes, counts its calls and closes with the lifecycle |
+| `metrics` | Prometheus metrics in the default registry: gRPC server and client calls by method and code with their time ([go-grpc-middleware's provider](https://github.com/grpc-ecosystem/go-grpc-middleware/tree/main/providers/prometheus)), HTTP requests by method, route pattern and status with their time, the Go runtime and the process; `httpserver` serves them at `/metrics` |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
 | `security` | Password hashing, TOTP, secret encryption, random tokens, secret files |

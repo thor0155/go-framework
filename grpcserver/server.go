@@ -13,6 +13,7 @@ import (
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector"
 	"github.com/thor0155/go-framework/grpcx"
+	"github.com/thor0155/go-framework/metrics"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/utils"
 	"go.uber.org/zap"
@@ -54,7 +55,9 @@ type GrpcServer struct {
 
 var _ obj.Server = (*GrpcServer)(nil)
 
-// New builds the server. Interceptors, outermost first: logging (one line
+// New builds the server. Interceptors, outermost first: metrics (calls,
+// codes and handling time per method, package metrics; health checks
+// included, as Kubernetes' probes are), logging (one line
 // per call when it ends, health checks skipped), panic recovery
 // (codes.Internal), errors to statuses (grpcx.ToStatusError; internal errors
 // logged), protovalidate (codes.InvalidArgument for a request that breaks
@@ -75,13 +78,16 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 		return status.Error(codes.Internal, "internal error")
 	})}
 
+	m := metrics.GRPCServer()
 	unary := append([]grpc.UnaryServerInterceptor{
+		m.UnaryServerInterceptor(),
 		selector.UnaryServerInterceptor(logging.UnaryServerInterceptor(zapLogger(log), logOpts...), notHealth),
 		recovery.UnaryServerInterceptor(recoverOpts...),
 		grpcx.ErrorUnaryServerInterceptor(log),
 		protovalidate.UnaryServerInterceptor(validator),
 	}, own.Unary...)
 	stream := append([]grpc.StreamServerInterceptor{
+		m.StreamServerInterceptor(),
 		selector.StreamServerInterceptor(logging.StreamServerInterceptor(zapLogger(log), logOpts...), notHealth),
 		recovery.StreamServerInterceptor(recoverOpts...),
 		grpcx.ErrorStreamServerInterceptor(log),
@@ -121,6 +127,8 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 	for _, r := range registries {
 		r.Register(s.server)
 	}
+	// every method at zero, so a rate is there before the first call
+	m.InitializeMetrics(s.server)
 	log.Info("server configured", utils.ObjectToZapFields(cfg)...)
 	return s, nil
 }
