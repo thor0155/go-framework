@@ -81,13 +81,13 @@ func (m *httpMetrics) Collect(ch chan<- prometheus.Metric) {
 	m.respSize.Collect(ch)
 }
 
-// middleware counts, times and sizes each request but those to the skipped
-// paths. The route is gin's pattern (/members/:id), so IDs make no series;
+// middleware counts, times and sizes each request but those to Path, the
+// scrapes, and to the skipped paths. The route is gin's pattern (/members/:id), so IDs make no series;
 // gin has matched it before the middleware runs, so a request counts as
 // started under the route it ends with. A WebSocket upgrade is counted, as
 // in progress until its connection ends, but not timed or sized.
 func (m *httpMetrics) middleware(skip []string) gin.HandlerFunc {
-	skipped := make(map[string]bool, len(skip))
+	skipped := map[string]bool{Path: true}
 	for _, p := range skip {
 		skipped[p] = true
 	}

@@ -59,7 +59,7 @@ func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, e
 |---|---|
 | `GRPCServer()` | The gRPC server's metrics and interceptors (`grpcserver` uses them) |
 | `GRPCClient()` | The gRPC clients' metrics and interceptors (`grpcx.WithMetrics` uses them) |
-| `Gin(skip...)` | The HTTP middleware (`httpserver` uses it) |
+| `Gin(skip...)` | The HTTP middleware (`httpserver` uses it); `/metrics` is always skipped, `skip` adds paths such as health checks |
 | `Handler()` | The `net/http` handler serving every metric (`httpserver` serves it at `metrics.Path`) |
 | `Factory()` | Makes metrics already registered ([below](#adding-metrics-of-your-own)) |
 | `Register(...)`, `MustRegister(...)` | Adds collectors |
@@ -110,7 +110,7 @@ From [go-grpc-middleware's Prometheus provider](https://github.com/grpc-ecosyste
 - A path no route matches has the route `unmatched`, and a method other than GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS is `OTHER`. A scanner probing random paths or inventing methods therefore adds no series.
 - The middleware is outermost: a request whose panic was recovered counts as `500`.
 - A WebSocket upgrade is counted as started when it arrives and as finished when its connection ends, so it is in progress all the while. Its time and response size are not recorded: they are those of the whole connection.
-- The probes (`/healthz`, `/readyz`, `/livez`) and `/metrics` itself are neither counted nor logged: they arrive every few seconds.
+- `/metrics` itself is never counted: `Gin` always skips it. `httpserver` also skips the probes (`/healthz`, `/readyz`, `/livez`), and logs neither: they arrive every few seconds.
 
 ### gRPC and HTTP side by side
 
@@ -215,7 +215,7 @@ Outside the framework's servers:
 | Need | Use |
 |---|---|
 | Serve the metrics on a mux of your own | `mux.Handle(metrics.Path, m.Handler())` |
-| Count a gin engine of your own | `engine.Use(m.Gin("/healthz"))`, with the paths to skip |
+| Count a gin engine of your own | `engine.Use(m.Gin("/healthz"))`: the paths to skip besides `/metrics`, which is never counted |
 | Count a gRPC client not made by `grpcx.Dial` | `grpc.WithChainUnaryInterceptor(m.GRPCClient().UnaryClientInterceptor())` |
 | Count a client's streaming calls | `grpc.WithChainStreamInterceptor(m.GRPCClient().StreamClientInterceptor())` |
 

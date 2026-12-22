@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,4 +70,21 @@ func TestExtend(t *testing.T) {
 		newBets(other) // no clash with m's
 		assert.NotContains(t, scrape(t, other), `game="lucky7"`)
 	})
+}
+
+func TestGinSkips(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	m := metrics.New()
+	e := gin.New()
+	e.Use(m.Gin("/healthz")) // /metrics skipped without being named
+	e.GET(metrics.Path, gin.WrapH(m.Handler()))
+	e.GET("/healthz", func(c *gin.Context) { c.Status(200) })
+	e.GET("/x", func(c *gin.Context) { c.Status(200) })
+	for _, p := range []string{metrics.Path, "/healthz", "/x"} {
+		e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", p, nil))
+	}
+	body := scrape(t, m)
+	assert.Contains(t, body, `http_requests_total{code="200",method="GET",route="/x"} 1`)
+	assert.NotContains(t, body, `route="/metrics"`)
+	assert.NotContains(t, body, `route="/healthz"`)
 }

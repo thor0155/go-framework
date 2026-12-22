@@ -37,7 +37,7 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 	}
 	if m != nil {
 		// outermost, so a request a recovery turned into a 500 counts as one
-		r.Use(m.Gin(quietPaths...))
+		r.Use(m.Gin(healthPaths...))
 	}
 	r.Use(gin.Recovery())
 	r.Use(securityHeaders)

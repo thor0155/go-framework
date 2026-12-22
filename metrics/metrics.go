@@ -98,8 +98,9 @@ func (r *Registry) GRPCServer() *grpcprom.ServerMetrics { return r.grpcServer }
 // GRPCClient is the gRPC client metrics and their interceptors.
 func (r *Registry) GRPCClient() *grpcprom.ClientMetrics { return r.grpcClient }
 
-// Gin counts and times each request of a gin engine but those to the
-// skipped paths (health checks, the metrics themselves).
+// Gin counts and times each request of a gin engine but those to Path
+// (always: Prometheus's scrapes) and to the skipped paths (health checks,
+// say).
 func (r *Registry) Gin(skip ...string) gin.HandlerFunc {
 	return r.http.middleware(skip)
 }

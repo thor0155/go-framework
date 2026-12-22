@@ -59,7 +59,7 @@ func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, e
 |---|---|
 | `GRPCServer()` | gRPC server 的指標與 interceptor（`grpcserver` 使用） |
 | `GRPCClient()` | gRPC client 的指標與 interceptor（`grpcx.WithMetrics` 使用） |
-| `Gin(skip...)` | HTTP middleware（`httpserver` 使用） |
+| `Gin(skip...)` | HTTP middleware（`httpserver` 使用）；一定會略過 `/metrics`，`skip` 可再加上其他路徑，例如 health check |
 | `Handler()` | 輸出所有指標的 `net/http` handler（`httpserver` 掛在 `metrics.Path`） |
 | `Factory()` | 建立已經註冊好的指標（見[下方](#加入自己的指標)） |
 | `Register(...)`、`MustRegister(...)` | 加入 collector |
@@ -110,7 +110,7 @@ func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, e
 - 沒有任何路由符合的路徑，route 記為 `unmatched`。GET、HEAD、POST、PUT、PATCH、DELETE、OPTIONS 以外的 method 記為 `OTHER`。所以掃描器亂打路徑或自創 method，都不會讓 series 增加。
 - middleware 在最外層：panic 被 recovery 接住的請求記為 `500`。
 - WebSocket 升級的請求在進來時算「開始」，連線結束時才算「完成」，所以整段連線期間都算進行中。它的耗時和回應大小不記錄，因為那是整條連線的數字。
-- probe（`/healthz`、`/readyz`、`/livez`）和 `/metrics` 本身既不計入，也不寫日誌，因為它們每隔幾秒就來一次。
+- `/metrics` 本身一律不計入：`Gin` 一定會略過它。`httpserver` 另外略過 probe（`/healthz`、`/readyz`、`/livez`），而且兩者都不寫日誌，因為它們每隔幾秒就來一次。
 
 ### gRPC 與 HTTP 對照
 
@@ -215,7 +215,7 @@ func (b *BetMetrics) Won(game string)    { b.won.WithLabelValues(game).Inc() }
 | 需求 | 做法 |
 |---|---|
 | 在自己的 mux 上提供指標 | `mux.Handle(metrics.Path, m.Handler())` |
-| 統計自己建立的 gin engine | `engine.Use(m.Gin("/healthz"))`，參數是要略過的路徑 |
+| 統計自己建立的 gin engine | `engine.Use(m.Gin("/healthz"))`：參數是 `/metrics` 以外還要略過的路徑，`/metrics` 一律不計 |
 | 統計不是用 `grpcx.Dial` 建立的 gRPC client | `grpc.WithChainUnaryInterceptor(m.GRPCClient().UnaryClientInterceptor())` |
 | 統計 client 的 streaming 呼叫 | `grpc.WithChainStreamInterceptor(m.GRPCClient().StreamClientInterceptor())` |
 

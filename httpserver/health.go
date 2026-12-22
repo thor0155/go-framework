@@ -11,7 +11,7 @@ import (
 // request logger skips them.
 var healthPaths = []string{"/healthz", "/readyz", "/livez"}
 
-// quietPaths are neither logged nor counted: the probes and the scrapes,
+// quietPaths are not logged: the probes and the scrapes,
 // which come every few seconds.
 var quietPaths = append([]string{metrics.Path}, healthPaths...)
 
