@@ -106,6 +106,7 @@ import (
 	"github.com/thor0155/go-framework/db"
 	"github.com/thor0155/go-framework/httpserver"
 	"github.com/thor0155/go-framework/logger"
+	"github.com/thor0155/go-framework/metrics"
 	"github.com/thor0155/go-framework/obj"
 	"go.uber.org/zap"
 )
@@ -118,6 +119,7 @@ func GenLogger(configHelper config.ConfigHelper) (*zap.Logger, error) {
 func GenLifecycle(log *zap.Logger, configHelper config.ConfigHelper) (*obj.Lifecycle, error) {
 	wire.Build(
 		db.ProvideSet,         // MySQL, MongoDB, Redis: components in phase 1
+		metrics.ProvideSet,    // the process's metrics, served at /metrics
 		httpserver.ProvideSet, // gin engine and HTTP server
 		handler.ProvideSet,    // the service's routes
 		obj.LifecycleWithObjectsWireSet,
