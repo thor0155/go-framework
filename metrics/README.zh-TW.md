@@ -9,16 +9,27 @@
 ```mermaid
 flowchart LR
     subgraph process["一個服務 process"]
-        GS["grpcserver<br/>（interceptor）"] -->|記錄| R[("metrics.Registry")]
-        GC["grpcx.Dial + WithMetrics<br/>（client interceptor）"] -->|記錄| R
-        HS["httpserver<br/>（gin middleware）"] -->|記錄| R
-        GO["Go runtime、process"] -->|記錄| R
-        APP["應用程式自己的指標<br/>（Factory、Register）"] -->|記錄| R
-        R --> M["HTTP server 上的<br/>GET /metrics"]
+        subgraph calls["每次呼叫時"]
+            GS["grpcserver<br/>（interceptor）"]
+            GC["grpcx.Dial + WithMetrics<br/>（client interceptor）"]
+            HS["httpserver<br/>（gin middleware）"]
+            APP["應用程式的程式碼<br/>（Factory 建立的指標）"]
+        end
+        R[("metrics.Registry")]
+        H["GET /metrics<br/>（Handler，在 HTTP server 上）"]
+        subgraph live["抓取時即時讀取"]
+            GO["Go runtime、process<br/>collector"]
+            FN["函式型指標、<br/>自己實作的 Collector"]
+        end
+        GS & GC & HS & APP -->|"累加計數"| R
+        H -->|Gather| R
+        R -->|"讀取當下的值"| GO & FN
     end
-    P["Prometheus"] -->|每隔幾秒抓取| M
-    G["Grafana"] -->|PromQL| P
+    P["Prometheus"] -->|"每隔幾秒 GET"| H
+    G["Grafana"] -->|"PromQL 查詢"| P
 ```
+
+箭頭由呼叫方指向被呼叫方。counter 和 histogram 在呼叫發生時累加，只有抓取時才被讀出。Go runtime、process、函式型指標和自己實作的 Collector 本身不存資料，是抓取時才去問它們當下的值。
 
 ## 設定方式
 

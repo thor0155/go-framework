@@ -9,16 +9,27 @@ It is not one endpoint per protocol. Recording happens in several places, one pe
 ```mermaid
 flowchart LR
     subgraph process["one service process"]
-        GS["grpcserver<br/>(interceptor)"] -->|records| R[("metrics.Registry")]
-        GC["grpcx.Dial + WithMetrics<br/>(client interceptor)"] -->|records| R
-        HS["httpserver<br/>(gin middleware)"] -->|records| R
-        GO["Go runtime, process"] -->|records| R
-        APP["the application's metrics<br/>(Factory, Register)"] -->|records| R
-        R --> M["GET /metrics<br/>on the HTTP server"]
+        subgraph calls["on every call"]
+            GS["grpcserver<br/>(interceptor)"]
+            GC["grpcx.Dial + WithMetrics<br/>(client interceptor)"]
+            HS["httpserver<br/>(gin middleware)"]
+            APP["the application's code<br/>(metrics from Factory)"]
+        end
+        R[("metrics.Registry")]
+        H["GET /metrics<br/>(Handler, on the HTTP server)"]
+        subgraph live["read at scrape time"]
+            GO["Go runtime, process<br/>collectors"]
+            FN["function metrics,<br/>own Collectors"]
+        end
+        GS & GC & HS & APP -->|"add to counters"| R
+        H -->|Gather| R
+        R -->|"ask for current values"| GO & FN
     end
-    P["Prometheus"] -->|scrapes every few seconds| M
-    G["Grafana"] -->|PromQL| P
+    P["Prometheus"] -->|"GET every few seconds"| H
+    G["Grafana"] -->|"PromQL query"| P
 ```
+
+Arrows point from the caller to the called. Counters and histograms are updated as calls happen and only read on a scrape. The Go runtime, the process, function metrics and collectors of your own hold nothing: the scrape asks them for their values then.
 
 ## Setup
 
