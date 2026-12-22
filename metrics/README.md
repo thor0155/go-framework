@@ -100,13 +100,16 @@ From [go-grpc-middleware's Prometheus provider](https://github.com/grpc-ecosyste
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `http_requests_total` | counter | `method`, `route`, `code` | Requests handled, by status code (`200`, `404`, `500`, …) |
+| `http_requests_started_total` | counter | `method`, `route` | Requests started |
+| `http_requests_total` | counter | `method`, `route`, `code` | Requests finished, by status code (`200`, `404`, `500`, …) |
 | `http_request_duration_seconds` | histogram | `method`, `route` | Time to handle a request |
+| `http_request_size_bytes` | histogram | `method`, `route` | Size of the request's body (requests of unknown length, sent in chunks, not included) |
+| `http_response_size_bytes` | histogram | `method`, `route` | Size of the response's body |
 
 - `route` is gin's route pattern, such as `/members/:id`. Every member's ID adds to the same series, not one series per ID.
 - A path no route matches has the route `unmatched`, and a method other than GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS is `OTHER`. A scanner probing random paths or inventing methods therefore adds no series.
 - The middleware is outermost: a request whose panic was recovered counts as `500`.
-- A WebSocket upgrade is counted, but its time is not recorded, since the request lasts as long as the connection.
+- A WebSocket upgrade is counted as started when it arrives and as finished when its connection ends, so it is in progress all the while. Its time and response size are not recorded: they are those of the whole connection.
 - The probes (`/healthz`, `/readyz`, `/livez`) and `/metrics` itself are neither counted nor logged: they arrive every few seconds.
 
 ### gRPC and HTTP side by side
@@ -117,16 +120,17 @@ The two sets do not match name for name. What answers the same question:
 |---|---|---|
 | How many calls finished, by result | `grpc_server_handled_total{grpc_code}` | `http_requests_total{code}` |
 | How long they took | `grpc_server_handling_seconds` (histogram) | `http_request_duration_seconds` (histogram) |
-| How many started | `grpc_server_started_total` | none: HTTP counts a request only when it ends |
-| How many are in progress | `started_total - handled_total` | none |
-| Messages of a stream | `grpc_server_msg_received_total`, `grpc_server_msg_sent_total` | none: a request is one message each way |
+| How many started | `grpc_server_started_total` | `http_requests_started_total` |
+| How many are in progress | `grpc_server_started_total - grpc_server_handled_total` | `http_requests_started_total - http_requests_total` (open WebSockets included) |
+| How much went each way | `grpc_server_msg_received_total`, `grpc_server_msg_sent_total`: messages, more than one only on a stream | `http_request_size_bytes`, `http_response_size_bytes`: bytes, as a request is one message each way |
 | Which call | `grpc_service` + `grpc_method` | `route` + `method` |
 | Its result | `grpc_code` | `code` |
 | Unary or stream | `grpc_type` | none |
 | A refusal (the caller's mistake or a business rule) | `InvalidArgument`, `NotFound`, `FailedPrecondition`, `PermissionDenied`, … | `4xx` |
 | A fault (a bug or an outage) | `Internal`, `Unknown`, `Unavailable`, `DeadlineExceeded` | `5xx` |
 
-- `grpc_server_started_total` is not the HTTP counter: it goes up when a call starts, and `grpc_server_handled_total` when it ends, with its code. `http_requests_total` matches the second.
+- The started counters go up when a call starts, the finished ones (`grpc_server_handled_total`, `http_requests_total`) when it ends, with its code. In progress, by call:
+  `sum by (method, route) (http_requests_started_total) - sum by (method, route) (http_requests_total)`.
 - A histogram also counts: `…_seconds_count` is the number of calls timed, `…_seconds_sum` their total time. Neither histogram has the code label, so count results with the counters. `http_request_duration_seconds_count` is lower than `http_requests_total` by the WebSocket upgrades, which are not timed.
 - Both are measured outermost, from the call's arrival to its answer, logging and recovery included.
 

@@ -100,13 +100,16 @@ func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, e
 
 | 指標 | 類型 | 標籤 | 意義 |
 |---|---|---|---|
-| `http_requests_total` | counter | `method`、`route`、`code` | 處理的請求數，依狀態碼（`200`、`404`、`500` 等）區分 |
+| `http_requests_started_total` | counter | `method`、`route` | 開始的請求數 |
+| `http_requests_total` | counter | `method`、`route`、`code` | 完成的請求數，依狀態碼（`200`、`404`、`500` 等）區分 |
 | `http_request_duration_seconds` | histogram | `method`、`route` | 處理一個請求的時間 |
+| `http_request_size_bytes` | histogram | `method`、`route` | 請求 body 的大小（長度未知、以 chunk 傳送的請求不計） |
+| `http_response_size_bytes` | histogram | `method`、`route` | 回應 body 的大小 |
 
 - `route` 是 gin 的路由樣式，例如 `/members/:id`。所有會員 ID 都計入同一條 series，不會每個 ID 多出一條。
 - 沒有任何路由符合的路徑，route 記為 `unmatched`。GET、HEAD、POST、PUT、PATCH、DELETE、OPTIONS 以外的 method 記為 `OTHER`。所以掃描器亂打路徑或自創 method，都不會讓 series 增加。
 - middleware 在最外層：panic 被 recovery 接住的請求記為 `500`。
-- WebSocket 升級的請求會計入次數，但不記錄耗時，因為這個請求會一直持續到連線結束。
+- WebSocket 升級的請求在進來時算「開始」，連線結束時才算「完成」，所以整段連線期間都算進行中。它的耗時和回應大小不記錄，因為那是整條連線的數字。
 - probe（`/healthz`、`/readyz`、`/livez`）和 `/metrics` 本身既不計入，也不寫日誌，因為它們每隔幾秒就來一次。
 
 ### gRPC 與 HTTP 對照
@@ -117,16 +120,17 @@ func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, e
 |---|---|---|
 | 完成了幾次，結果如何 | `grpc_server_handled_total{grpc_code}` | `http_requests_total{code}` |
 | 花了多久 | `grpc_server_handling_seconds`（histogram） | `http_request_duration_seconds`（histogram） |
-| 開始了幾次 | `grpc_server_started_total` | 沒有：HTTP 只在請求結束時才計數 |
-| 目前進行中幾個 | `started_total - handled_total` | 沒有 |
-| stream 的訊息數 | `grpc_server_msg_received_total`、`grpc_server_msg_sent_total` | 沒有：每個請求來回各只有一則訊息 |
+| 開始了幾次 | `grpc_server_started_total` | `http_requests_started_total` |
+| 目前進行中幾個 | `grpc_server_started_total - grpc_server_handled_total` | `http_requests_started_total - http_requests_total`（包含開著的 WebSocket） |
+| 來回傳了多少 | `grpc_server_msg_received_total`、`grpc_server_msg_sent_total`：訊息數，只有 stream 會超過一則 | `http_request_size_bytes`、`http_response_size_bytes`：bytes，因為每個請求來回各只有一則訊息 |
 | 哪一個呼叫 | `grpc_service` + `grpc_method` | `route` + `method` |
 | 結果 | `grpc_code` | `code` |
 | unary 或 stream | `grpc_type` | 沒有 |
 | 拒絕（呼叫方的錯誤或業務規則） | `InvalidArgument`、`NotFound`、`FailedPrecondition`、`PermissionDenied` 等 | `4xx` |
 | 故障（bug 或服務中斷） | `Internal`、`Unknown`、`Unavailable`、`DeadlineExceeded` | `5xx` |
 
-- `grpc_server_started_total` 不是 HTTP 那個 counter 的對應：它在呼叫**開始**時加一；`grpc_server_handled_total` 才是在呼叫**結束**時加一，並帶著狀態碼。對應 `http_requests_total` 的是後者。
+- 「開始」的 counter 在呼叫開始時加一；「完成」的 counter（`grpc_server_handled_total`、`http_requests_total`）在呼叫結束時加一，並帶著狀態碼。依呼叫區分的進行中數量：
+  `sum by (method, route) (http_requests_started_total) - sum by (method, route) (http_requests_total)`。
 - histogram 本身也會計數：`…_seconds_count` 是計時的呼叫數，`…_seconds_sum` 是總耗時。兩邊的 histogram 都沒有狀態碼標籤，所以要依結果統計時，請看 counter。`http_request_duration_seconds_count` 會比 `http_requests_total` 少，差的就是不計時的 WebSocket 升級。
 - 兩邊都在最外層量測：從呼叫進來到回覆為止，包含日誌與 recovery。
 
