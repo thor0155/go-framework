@@ -30,6 +30,7 @@ token, expiresAt, err := issuer.Issue("42", user.TokenVersion)
 - `sub`：subject；
 - `iss`、`aud`：issuer 設定的名稱；
 - `iat`、`exp`：現在時間，以及現在加上 TTL；
+- `jti`：token 的隨機 ID；
 - `tv`：版本號。
 
 TTL 應該設短，因為版本號沒變的話，token 會一直有效到過期為止。refresh token 由應用程式自行處理。

@@ -30,6 +30,7 @@ token, expiresAt, err := issuer.Issue("42", user.TokenVersion)
 - `sub`: the subject;
 - `iss` and `aud`: the issuer's names;
 - `iat` and `exp`: now, and now plus the TTL;
+- `jti`: a random ID of the token;
 - `tv`: the version.
 
 The TTL should be short, since a token stays valid until it expires unless its version changes. Refresh tokens are the application's own business.
