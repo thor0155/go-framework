@@ -109,6 +109,27 @@ From [go-grpc-middleware's Prometheus provider](https://github.com/grpc-ecosyste
 - A WebSocket upgrade is counted, but its time is not recorded, since the request lasts as long as the connection.
 - The probes (`/healthz`, `/readyz`, `/livez`) and `/metrics` itself are neither counted nor logged: they arrive every few seconds.
 
+### gRPC and HTTP side by side
+
+The two sets do not match name for name. What answers the same question:
+
+| Question | gRPC | HTTP |
+|---|---|---|
+| How many calls finished, by result | `grpc_server_handled_total{grpc_code}` | `http_requests_total{code}` |
+| How long they took | `grpc_server_handling_seconds` (histogram) | `http_request_duration_seconds` (histogram) |
+| How many started | `grpc_server_started_total` | none: HTTP counts a request only when it ends |
+| How many are in progress | `started_total - handled_total` | none |
+| Messages of a stream | `grpc_server_msg_received_total`, `grpc_server_msg_sent_total` | none: a request is one message each way |
+| Which call | `grpc_service` + `grpc_method` | `route` + `method` |
+| Its result | `grpc_code` | `code` |
+| Unary or stream | `grpc_type` | none |
+| A refusal (the caller's mistake or a business rule) | `InvalidArgument`, `NotFound`, `FailedPrecondition`, `PermissionDenied`, … | `4xx` |
+| A fault (a bug or an outage) | `Internal`, `Unknown`, `Unavailable`, `DeadlineExceeded` | `5xx` |
+
+- `grpc_server_started_total` is not the HTTP counter: it goes up when a call starts, and `grpc_server_handled_total` when it ends, with its code. `http_requests_total` matches the second.
+- A histogram also counts: `…_seconds_count` is the number of calls timed, `…_seconds_sum` their total time. Neither histogram has the code label, so count results with the counters. `http_request_duration_seconds_count` is lower than `http_requests_total` by the WebSocket upgrades, which are not timed.
+- Both are measured outermost, from the call's arrival to its answer, logging and recovery included.
+
 ### Go runtime and process
 
 `metrics.New` adds the Prometheus client's Go and process collectors: `go_goroutines`, `go_memstats_*`, `go_gc_duration_seconds`, `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds`, and others.

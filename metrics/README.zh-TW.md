@@ -109,6 +109,27 @@ func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, e
 - WebSocket 升級的請求會計入次數，但不記錄耗時，因為這個請求會一直持續到連線結束。
 - probe（`/healthz`、`/readyz`、`/livez`）和 `/metrics` 本身既不計入，也不寫日誌，因為它們每隔幾秒就來一次。
 
+### gRPC 與 HTTP 對照
+
+兩組指標的名稱無法一一對應。回答同一個問題時，各自要看的是：
+
+| 問題 | gRPC | HTTP |
+|---|---|---|
+| 完成了幾次，結果如何 | `grpc_server_handled_total{grpc_code}` | `http_requests_total{code}` |
+| 花了多久 | `grpc_server_handling_seconds`（histogram） | `http_request_duration_seconds`（histogram） |
+| 開始了幾次 | `grpc_server_started_total` | 沒有：HTTP 只在請求結束時才計數 |
+| 目前進行中幾個 | `started_total - handled_total` | 沒有 |
+| stream 的訊息數 | `grpc_server_msg_received_total`、`grpc_server_msg_sent_total` | 沒有：每個請求來回各只有一則訊息 |
+| 哪一個呼叫 | `grpc_service` + `grpc_method` | `route` + `method` |
+| 結果 | `grpc_code` | `code` |
+| unary 或 stream | `grpc_type` | 沒有 |
+| 拒絕（呼叫方的錯誤或業務規則） | `InvalidArgument`、`NotFound`、`FailedPrecondition`、`PermissionDenied` 等 | `4xx` |
+| 故障（bug 或服務中斷） | `Internal`、`Unknown`、`Unavailable`、`DeadlineExceeded` | `5xx` |
+
+- `grpc_server_started_total` 不是 HTTP 那個 counter 的對應：它在呼叫**開始**時加一；`grpc_server_handled_total` 才是在呼叫**結束**時加一，並帶著狀態碼。對應 `http_requests_total` 的是後者。
+- histogram 本身也會計數：`…_seconds_count` 是計時的呼叫數，`…_seconds_sum` 是總耗時。兩邊的 histogram 都沒有狀態碼標籤，所以要依結果統計時，請看 counter。`http_request_duration_seconds_count` 會比 `http_requests_total` 少，差的就是不計時的 WebSocket 升級。
+- 兩邊都在最外層量測：從呼叫進來到回覆為止，包含日誌與 recovery。
+
 ### Go runtime 與 process
 
 `metrics.New` 會加入 Prometheus client 的 Go 與 process collector，例如 `go_goroutines`、`go_memstats_*`、`go_gc_duration_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds` 等。
