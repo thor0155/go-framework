@@ -2,31 +2,67 @@
 
 [English](README.md)
 
-`metrics` 統計服務處理的呼叫與發出的呼叫，記錄次數與耗時，並提供給 Prometheus 讀取。使用 `grpcserver`、`grpcx` 和 `httpserver` 的服務，不用寫任何程式就有這些指標。
+`metrics` 統計服務處理的呼叫與發出的呼叫，記錄次數與耗時，並提供給 Prometheus 讀取。使用 `grpcserver`、`grpcx` 和 `httpserver` 的服務，只要加入一個物件 `Registry` 就有這些指標，也可以把自己的指標加進去。
 
-它不是每種協定各開一個查詢入口。**記錄**的地方有三個，每種呼叫一個；**讀取**的入口只有一個：服務 HTTP server 上的 `GET /metrics`，一次回傳整個 process 的所有指標。
+它不是每種協定各開一個查詢入口。**記錄**的地方有好幾個，每種呼叫一個，全部記進這個 process 唯一的 `Registry`；**讀取**的入口只有一個：服務 HTTP server 上的 `GET /metrics`，一次回傳 `Registry` 裡的所有指標。
 
 ```mermaid
 flowchart LR
     subgraph process["一個服務 process"]
-        GS["grpcserver<br/>（interceptor）"] -->|記錄| R[("default registry")]
-        GC["grpcx.Dial<br/>（client interceptor）"] -->|記錄| R
+        GS["grpcserver<br/>（interceptor）"] -->|記錄| R[("metrics.Registry")]
+        GC["grpcx.Dial + WithMetrics<br/>（client interceptor）"] -->|記錄| R
         HS["httpserver<br/>（gin middleware）"] -->|記錄| R
         GO["Go runtime、process"] -->|記錄| R
+        APP["應用程式自己的指標<br/>（Factory、Register）"] -->|記錄| R
         R --> M["HTTP server 上的<br/>GET /metrics"]
     end
     P["Prometheus"] -->|每隔幾秒抓取| M
     G["Grafana"] -->|PromQL| P
 ```
 
+## 設定方式
+
+`Registry` 是每個 process 一個的物件。`metrics.New()` 建立它，裡面已有框架的 collector，以及 Go runtime 與 process 的 collector。它用的是自己的 Prometheus registry，而不是 Prometheus 的全域 default registry，所以測試裡建立兩個 `Registry` 也不會共用或衝突。
+
+使用 wire 時，在各 server 的 set 旁邊加上 `metrics.ProvideSet`：`httpserver.NewGinRouter` 和 `grpcserver.New` 會接收 `*metrics.Registry`（傳 nil 代表關閉指標：不記錄，也沒有 `/metrics`）。
+
+```go
+wire.Build(
+	metrics.ProvideSet,    // *metrics.Registry
+	httpserver.ProvideSet, // 記錄 HTTP 請求，提供 /metrics
+	grpcserver.ProvideSet, // 記錄它回應的 gRPC 呼叫
+	...
+)
+```
+
+gRPC client 加上 `grpcx.WithMetrics` 才會記錄它發出的呼叫：
+
+```go
+func ProvidePlatformConn(cfg *Config, m *metrics.Registry) (*grpcx.ClientConn, error) {
+	return grpcx.Dial("platform", cfg.PlatformAddr, cfg.Timeout,
+		grpcx.WithInternalToken(cfg.Token), grpcx.WithMetrics(m))
+}
+```
+
+| 方法 | 用途 |
+|---|---|
+| `GRPCServer()` | gRPC server 的指標與 interceptor（`grpcserver` 使用） |
+| `GRPCClient()` | gRPC client 的指標與 interceptor（`grpcx.WithMetrics` 使用） |
+| `Gin(skip...)` | HTTP middleware（`httpserver` 使用） |
+| `Handler()` | 輸出所有指標的 `net/http` handler（`httpserver` 掛在 `metrics.Path`） |
+| `Factory()` | 建立已經註冊好的指標（見[下方](#加入自己的指標)） |
+| `Register(...)`、`MustRegister(...)` | 加入 collector |
+| `Registerer()` | 給會自己註冊 collector 的函式庫使用 |
+| `Gatherer()` | 用跟 Prometheus 相同的方式讀取指標，供測試使用 |
+
 ## 在哪裡記錄什麼
 
 | 記錄的地方 | 看到的呼叫 | 指標 |
 |---|---|---|
 | `grpcserver` | 服務在內部 gRPC API 上回應的每次呼叫 | `grpc_server_*` |
-| `grpcx.Dial` | 服務呼叫其他服務 gRPC API 的每次呼叫 | `grpc_client_*` |
+| `grpcx.Dial` 加上 `grpcx.WithMetrics` | 服務呼叫其他服務 gRPC API 的每次呼叫 | `grpc_client_*` |
 | `httpserver` | 服務 HTTP API 收到的每個請求 | `http_requests_total`、`http_request_duration_seconds` |
-| default registry | Go runtime 與 process 本身 | `go_*`、`process_*` |
+| `metrics.New` | Go runtime 與 process 本身 | `go_*`、`process_*` |
 
 各協定的指標內容並不一樣，不只是名稱不同而已。
 
@@ -64,7 +100,7 @@ flowchart LR
 
 ### Go runtime 與 process
 
-這些是 Prometheus client 的 default registry 自帶的，例如 `go_goroutines`、`go_memstats_*`、`go_gc_duration_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds` 等。
+`metrics.New` 會加入 Prometheus client 的 Go 與 process collector，例如 `go_goroutines`、`go_memstats_*`、`go_gc_duration_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds` 等。
 
 ## 怎麼讀取
 
@@ -100,16 +136,52 @@ sum by (route) (rate(http_requests_total{code=~"5.."}[5m]))
 
 `NotFound`、`FailedPrecondition`（例如餘額不足）這類拒絕是正常的回覆，不是故障。錯誤率和告警應該把它們排除。
 
-## 在框架的 server 之外使用
+## 加入自己的指標
 
-每個 process 只註冊一次 collector，不論建立多少個 server 或 client，所以測試裡建立好幾個也沒問題。
+不論用哪種方式，最後都是加進 `Registry`，加進去的指標都會出現在同一個 `/metrics`。`prometheus.MustRegister` 不是唯一的方式，而且在這裡**不該用它**：它註冊到 Prometheus 的全域 registry，而這個 `Registry` 不會輸出全域 registry 的內容。
+
+| 方式 | 適用情況 | 範例 |
+|---|---|---|
+| `Factory()` | 程式在事情發生時更新的 counter、gauge 或 histogram，最常見的情況 | `m.Factory().NewCounterVec(opts, []string{"game"})` |
+| `Register(c)` | 在別處建立好的 collector；名稱衝突時回傳錯誤（`prometheus.AlreadyRegisteredError` 帶著先註冊的那個） | `m.Register(prometheus.NewCounter(opts))` |
+| `MustRegister(c)` | 同上，但用在啟動時，衝突就是 bug，直接 panic | `m.MustRegister(c)` |
+| 函式型指標 | 只在 Prometheus 抓取時才讀取的值，例如佇列長度 | `m.Register(prometheus.NewGaugeFunc(opts, func() float64 { return float64(q.Len()) }))` |
+| 自己實作 `prometheus.Collector` | 抓取時從同一個來源讀出好幾個值：實作 `Describe` 和 `Collect` | Prometheus 內建的 `collectors.NewDBStatsCollector(sqlDB, "admin")`，即 `database/sql` 的連線池 |
+| `Registerer()` | 會在拿到 `prometheus.Registerer` 時自己註冊 collector 的函式庫 | `somelib.Instrument(client, m.Registerer())` |
+
+以物件導向的方式加入一組指標：寫一個 struct 包住它的 collector，由 `Registry` 建立、交給 wire 提供，並提供以業務用語命名的方法。這樣業務程式碼完全不會碰到 Prometheus：
+
+```go
+// BetMetrics 是遊戲自己的指標。
+type BetMetrics struct {
+	placed *prometheus.CounterVec
+	won    *prometheus.CounterVec
+}
+
+func NewBetMetrics(m *metrics.Registry) *BetMetrics {
+	f := m.Factory()
+	return &BetMetrics{
+		placed: f.NewCounterVec(prometheus.CounterOpts{Name: "slot_bets_total", Help: "Bets placed, by game."}, []string{"game"}),
+		won:    f.NewCounterVec(prometheus.CounterOpts{Name: "slot_wins_total", Help: "Spins that won, by game."}, []string{"game"}),
+	}
+}
+
+func (b *BetMetrics) Placed(game string) { b.placed.WithLabelValues(game).Inc() }
+func (b *BetMetrics) Won(game string)    { b.won.WithLabelValues(game).Inc() }
+```
+
+需要記錄下注的 service 在建構函式接收 `*BetMetrics`；測試時傳入 `NewBetMetrics(metrics.New())`，再用 `Gatherer()` 讀取數值。
+
+標籤的值要少：可以是遊戲代碼或狀態，絕不能是玩家 ID、訂單編號或自由文字。每個不同的值都是 Prometheus 要保存的一條 series。
+
+在框架的 server 之外使用：
 
 | 需求 | 做法 |
 |---|---|
-| 在自己的 mux 上提供指標 | `mux.Handle(metrics.Path, metrics.Handler())` |
-| 統計自己建立的 gin engine | `engine.Use(metrics.Gin("/healthz"))`，參數是要略過的路徑 |
-| 統計不是用 `grpcx.Dial` 建立的 gRPC client | `grpc.WithChainUnaryInterceptor(metrics.GRPCClient().UnaryClientInterceptor())` |
-| 自訂指標（例如下注次數） | 用 `prometheus.MustRegister` 註冊，就會出現在同一個 `/metrics` |
+| 在自己的 mux 上提供指標 | `mux.Handle(metrics.Path, m.Handler())` |
+| 統計自己建立的 gin engine | `engine.Use(m.Gin("/healthz"))`，參數是要略過的路徑 |
+| 統計不是用 `grpcx.Dial` 建立的 gRPC client | `grpc.WithChainUnaryInterceptor(m.GRPCClient().UnaryClientInterceptor())` |
+| 統計 client 的 streaming 呼叫 | `grpc.WithChainStreamInterceptor(m.GRPCClient().StreamClientInterceptor())` |
 
 ## 沒有涵蓋的部分
 

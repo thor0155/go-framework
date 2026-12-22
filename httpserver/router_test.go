@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/thor0155/go-framework/metrics"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -19,22 +19,22 @@ func (members) Register(r *gin.RouterGroup) {
 	r.GET("/boom", func(*gin.Context) { panic("boom") })
 }
 
-// requests is http_requests_total of the default registry with these labels.
-func requests(t *testing.T, method, route, code string) float64 {
+// requests is m's http_requests_total with these labels.
+func requests(t *testing.T, m *metrics.Registry, method, route, code string) float64 {
 	t.Helper()
-	families, err := prometheus.DefaultGatherer.Gather()
+	families, err := m.Gatherer().Gather()
 	require.NoError(t, err)
 	for _, f := range families {
 		if f.GetName() != "http_requests_total" {
 			continue
 		}
-		for _, m := range f.GetMetric() {
+		for _, s := range f.GetMetric() {
 			labels := map[string]string{}
-			for _, l := range m.GetLabel() {
+			for _, l := range s.GetLabel() {
 				labels[l.GetName()] = l.GetValue()
 			}
 			if labels["method"] == method && labels["route"] == route && labels["code"] == code {
-				return m.GetCounter().GetValue()
+				return s.GetCounter().GetValue()
 			}
 		}
 	}
@@ -43,7 +43,8 @@ func requests(t *testing.T, method, route, code string) float64 {
 
 func TestMetrics(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{}})
+	m := metrics.New()
+	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{}}, m)
 	serve := func(method, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
@@ -60,7 +61,7 @@ func TestMetrics(t *testing.T) {
 	}
 	before := map[count]float64{}
 	for _, c := range counted {
-		before[c] = requests(t, c.method, c.route, c.code)
+		before[c] = requests(t, m, c.method, c.route, c.code)
 	}
 
 	serve("GET", "/members/1")
@@ -83,6 +84,17 @@ func TestMetrics(t *testing.T) {
 		{"GET", "/metrics", "200"}:     0,
 	}
 	for c, n := range want {
-		assert.Equal(t, before[c]+n, requests(t, c.method, c.route, c.code), "%v", c)
+		assert.Equal(t, before[c]+n, requests(t, m, c.method, c.route, c.code), "%v", c)
 	}
+}
+
+func TestWithoutMetrics(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{}}, nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/members/1", nil))
+	assert.Equal(t, http.StatusOK, w.Code)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", metrics.Path, nil))
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }

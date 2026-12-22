@@ -23,7 +23,11 @@ func ConvGinEngineToHandler(g *gin.Engine) http.Handler {
 	return g
 }
 
-func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries RouterRegistries) *gin.Engine {
+// NewGinRouter builds the engine: trusted proxies, metrics (when m is not
+// nil), recovery, security headers, request IDs, the request log, CORS, the
+// health endpoints, the metrics at metrics.Path (when m is not nil), then
+// the application's routes.
+func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries RouterRegistries, m *metrics.Registry) *gin.Engine {
 
 	r := gin.New()
 	// Without this gin trusts every proxy and X-Forwarded-For can fake the
@@ -31,8 +35,10 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		log.Error("invalid trusted proxies", zap.Error(err))
 	}
-	// outermost, so a request a recovery turned into a 500 counts as one
-	r.Use(metrics.Gin(quietPaths...))
+	if m != nil {
+		// outermost, so a request a recovery turned into a 500 counts as one
+		r.Use(m.Gin(quietPaths...))
+	}
 	r.Use(gin.Recovery())
 	r.Use(securityHeaders)
 	r.Use(requestid.New())
@@ -73,7 +79,9 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 
 	root := r.Group("/")
 	registerHealth(root)
-	root.GET(metrics.Path, gin.WrapH(metrics.Handler()))
+	if m != nil {
+		root.GET(metrics.Path, gin.WrapH(m.Handler()))
+	}
 	for _, router := range routerRegistries {
 		router.Register(root)
 	}

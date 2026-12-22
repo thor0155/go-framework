@@ -66,21 +66,26 @@ func (c *ClientConn) Name() string { return c.name }
 // Close implements obj.Closeable.
 func (c *ClientConn) Close(context.Context) error { return c.ClientConn.Close() }
 
+// WithMetrics counts the connection's unary calls, codes and times in m
+// (package metrics). Given to Dial, its interceptor comes after Dial's: it
+// sees the call's own status, before ErrorUnaryClientInterceptor turns it
+// into an error, and a timeout as DeadlineExceeded. Streaming calls take
+// grpc.WithChainStreamInterceptor(m.GRPCClient().StreamClientInterceptor()).
+func WithMetrics(m *metrics.Registry) grpc.DialOption {
+	return grpc.WithChainUnaryInterceptor(m.GRPCClient().UnaryClientInterceptor())
+}
+
 // Dial creates a connection to target (e.g. "dns:///platform:9090") named
 // name in the lifecycle: plaintext, round robin over the target's addresses,
 // each unary call bounded by timeout unless its context has a deadline, and
-// errors turned into *Refused or unknown outcomes; calls, codes and times
-// are counted (package metrics). opts come after these, so
-// WithInternalToken and other options add to them. It does not connect
+// errors turned into *Refused or unknown outcomes. opts come after these, so
+// WithInternalToken, WithMetrics and other options add to them. It does not connect
 // until the first call.
 func Dial(name, target string, timeout time.Duration, opts ...grpc.DialOption) (*ClientConn, error) {
 	all := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(roundRobin),
-		// metrics innermost: they see the call's own status, before
-		// ErrorUnaryClientInterceptor turns it into an error of errorx
-		grpc.WithChainUnaryInterceptor(ErrorUnaryClientInterceptor(), TimeoutUnaryClientInterceptor(timeout), metrics.GRPCClient().UnaryClientInterceptor()),
-		grpc.WithChainStreamInterceptor(metrics.GRPCClient().StreamClientInterceptor()),
+		grpc.WithChainUnaryInterceptor(ErrorUnaryClientInterceptor(), TimeoutUnaryClientInterceptor(timeout)),
 	}, opts...)
 	cc, err := grpc.NewClient(target, all...)
 	if err != nil {

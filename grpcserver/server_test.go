@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/errorx"
 	"github.com/thor0155/go-framework/grpcserver"
 	"github.com/thor0155/go-framework/grpcx"
+	"github.com/thor0155/go-framework/metrics"
 	"go.uber.org/zap/zaptest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -62,12 +62,17 @@ func (registry) Register(s grpc.ServiceRegistrar) { testpb.RegisterTestServiceSe
 // start serves a server with the internal token on an in-memory listener
 // and returns it with a dialer for clients.
 func start(t *testing.T) (*grpcserver.GrpcServer, func(...grpc.DialOption) *grpcx.ClientConn) {
+	return startWith(t, metrics.New())
+}
+
+// startWith is start recording into m.
+func startWith(t *testing.T, m *metrics.Registry) (*grpcserver.GrpcServer, func(...grpc.DialOption) *grpcx.ClientConn) {
 	t.Helper()
 	srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{registry{}},
 		grpcserver.Interceptors{
 			Unary:  []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor(token)},
 			Stream: []grpc.StreamServerInterceptor{grpcx.InternalTokenStreamServerInterceptor(token)},
-		}, zaptest.NewLogger(t))
+		}, m, zaptest.NewLogger(t))
 	require.NoError(t, err)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Server().Serve(lis) }()
@@ -173,7 +178,7 @@ func TestInternalToken(t *testing.T) {
 func TestEmptyTokenRejectsEveryCall(t *testing.T) {
 	srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{registry{}},
 		grpcserver.Interceptors{Unary: []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor("")}},
-		zaptest.NewLogger(t))
+		nil, zaptest.NewLogger(t))
 	require.NoError(t, err)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Server().Serve(lis) }()
@@ -232,11 +237,11 @@ func TestCloseCutsOffWhenTheContextEnds(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second)
 }
 
-// value is the sum of the default registry's series of family name whose
-// labels include want; ok is false when none is there.
-func value(t *testing.T, name string, want map[string]string) (v float64, ok bool) {
+// value is the sum of m's series of family name whose labels include want;
+// ok is false when none is there.
+func value(t *testing.T, m *metrics.Registry, name string, want map[string]string) (v float64, ok bool) {
 	t.Helper()
-	families, err := prometheus.DefaultGatherer.Gather()
+	families, err := m.Gatherer().Gather()
 	require.NoError(t, err)
 	for _, f := range families {
 		if f.GetName() != name {
@@ -266,14 +271,15 @@ func value(t *testing.T, name string, want map[string]string) (v float64, ok boo
 }
 
 func TestMetrics(t *testing.T) {
-	_, dial := start(t)
-	cc := dial(grpcx.WithInternalToken(token))
+	m := metrics.New()
+	_, dial := startWith(t, m)
+	cc := dial(grpcx.WithInternalToken(token), grpcx.WithMetrics(m))
 	method := func(code string) map[string]string {
 		return map[string]string{"grpc_service": "grpc.testing.TestService", "grpc_method": "UnaryCall", "grpc_code": code}
 	}
 
 	t.Run("every method is there before its first call", func(t *testing.T) {
-		_, ok := value(t, "grpc_server_handled_total", map[string]string{"grpc_method": "EmptyCall", "grpc_code": "OK"})
+		_, ok := value(t, m, "grpc_server_handled_total", map[string]string{"grpc_method": "EmptyCall", "grpc_code": "OK"})
 		assert.True(t, ok)
 	})
 
@@ -287,18 +293,24 @@ func TestMetrics(t *testing.T) {
 		{"panic", 4, "Internal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server, _ := value(t, "grpc_server_handled_total", method(tc.code))
-			client, _ := value(t, "grpc_client_handled_total", method(tc.code))
-			timed, _ := value(t, "grpc_server_handling_seconds", method(""))
+			server, _ := value(t, m, "grpc_server_handled_total", method(tc.code))
+			client, _ := value(t, m, "grpc_client_handled_total", method(tc.code))
+			timed, _ := value(t, m, "grpc_server_handling_seconds", method(""))
 			_, _ = call(t, cc, tc.kind)
 
-			got, _ := value(t, "grpc_server_handled_total", method(tc.code))
+			got, _ := value(t, m, "grpc_server_handled_total", method(tc.code))
 			assert.Equal(t, server+1, got, "server")
 			// the client counts the call's own code, not the error it becomes
-			got, _ = value(t, "grpc_client_handled_total", method(tc.code))
+			got, _ = value(t, m, "grpc_client_handled_total", method(tc.code))
 			assert.Equal(t, client+1, got, "client")
-			got, _ = value(t, "grpc_server_handling_seconds", method(""))
+			got, _ = value(t, m, "grpc_server_handling_seconds", method(""))
 			assert.Equal(t, timed+1, got, "handling time")
 		})
 	}
+}
+
+func TestWithoutMetrics(t *testing.T) {
+	_, dial := startWith(t, nil)
+	_, err := call(t, dial(grpcx.WithInternalToken(token)), 0)
+	require.NoError(t, err)
 }
