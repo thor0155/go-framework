@@ -13,6 +13,7 @@ import (
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector"
 	"github.com/thor0155/go-framework/grpcx"
+	"github.com/thor0155/go-framework/metrics"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/utils"
 	"go.uber.org/zap"
@@ -54,12 +55,14 @@ type GrpcServer struct {
 
 var _ obj.Server = (*GrpcServer)(nil)
 
-// New builds the server. Interceptors, outermost first: logging (one line
+// New builds the server. Interceptors, outermost first: metrics when m is
+// not nil (calls, codes and handling time per method, package metrics;
+// health checks included), logging (one line
 // per call when it ends, health checks skipped), panic recovery
 // (codes.Internal), errors to statuses (grpcx.ToStatusError; internal errors
 // logged), protovalidate (codes.InvalidArgument for a request that breaks
 // its rules), then the application's.
-func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, logger *zap.Logger) (*GrpcServer, error) {
+func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, m *metrics.Registry, logger *zap.Logger) (*GrpcServer, error) {
 	name := "grpc"
 	log := logger.Named(name)
 	validator, err := pv.New()
@@ -75,18 +78,26 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 		return status.Error(codes.Internal, "internal error")
 	})}
 
-	unary := append([]grpc.UnaryServerInterceptor{
+	var unary []grpc.UnaryServerInterceptor
+	var stream []grpc.StreamServerInterceptor
+	if m != nil {
+		unary = append(unary, m.GRPCServer().UnaryServerInterceptor())
+		stream = append(stream, m.GRPCServer().StreamServerInterceptor())
+	}
+	unary = append(unary,
 		selector.UnaryServerInterceptor(logging.UnaryServerInterceptor(zapLogger(log), logOpts...), notHealth),
 		recovery.UnaryServerInterceptor(recoverOpts...),
 		grpcx.ErrorUnaryServerInterceptor(log),
 		protovalidate.UnaryServerInterceptor(validator),
-	}, own.Unary...)
-	stream := append([]grpc.StreamServerInterceptor{
+	)
+	unary = append(unary, own.Unary...)
+	stream = append(stream,
 		selector.StreamServerInterceptor(logging.StreamServerInterceptor(zapLogger(log), logOpts...), notHealth),
 		recovery.StreamServerInterceptor(recoverOpts...),
 		grpcx.ErrorStreamServerInterceptor(log),
 		protovalidate.StreamServerInterceptor(validator),
-	}, own.Stream...)
+	)
+	stream = append(stream, own.Stream...)
 
 	age := cfg.MaxConnectionAge
 	if age == 0 {
@@ -120,6 +131,10 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 	}
 	for _, r := range registries {
 		r.Register(s.server)
+	}
+	if m != nil {
+		// every method at zero, so a rate is there before the first call
+		m.GRPCServer().InitializeMetrics(s.server)
 	}
 	log.Info("server configured", utils.ObjectToZapFields(cfg)...)
 	return s, nil
