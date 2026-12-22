@@ -4,7 +4,7 @@
 
 `cmder` 把一個執行檔變成一組 [cobra](https://github.com/spf13/cobra) 子命令。它以生命週期 server 的身分執行命令，所以命令擁有跟 server process 相同的 component：設定、資料庫連線與 logger，全都由生命週期啟動和關閉。命令結束時，`cmder` 會關閉生命週期。命令出錯時，`Lifecycle.Run` 會回傳這個錯誤，process 以非零的結束碼結束。這正是 Kubernetes Job 或 CI 步驟需要的行為。
 
-[migrator](../migrator/README.zh-TW.md) 建立在它之上，服務的維運 CLI（`admin create`、`platform onboard` 等）也是。
+`migrator` 建立在它之上，服務的維運 CLI（`admin create`、`platform onboard` 等）也是。
 
 ```bash
 ./migrate migrate gorm                          # 一個命令

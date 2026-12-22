@@ -12,7 +12,7 @@
 - Redis rate limits;
 - `Client`, which calls another service's API of the same shape.
 
-[httpserver](../httpserver/README.md) runs the engine. The error codes come from [errorx](../errorx/README.md).
+[httpserver](../httpserver/README.md) runs the engine. The error codes come from `errorx`.
 
 ## The envelope
 
@@ -89,7 +89,7 @@ Call `RegisterStatus` from an `init` function only: the map is not guarded for c
 
 | Middleware | Guards | Refuses with |
 |---|---|---|
-| `RequireAuth(verifier)` | Routes for signed-in users: the `Authorization: Bearer <access token>` header, verified by [authx](../authx/README.md) | 401 (`Unauthorized`, `TokenExpired`, `InvalidToken`) |
+| `RequireAuth(verifier)` | Routes for signed-in users: the `Authorization: Bearer <access token>` header, verified by `authx` | 401 (`Unauthorized`, `TokenExpired`, `InvalidToken`) |
 | `RequireInternalToken(token)` | HTTP routes other services call: the `X-Internal-Token` header, compared in constant time. An empty configured token refuses every request | 403 (`Forbidden`) |
 
 After `RequireAuth`, `Claims(c)` is the token's claims and `SubjectID(c)` its subject as a number. An auth middleware of your own stores verified claims with `SetClaims`.

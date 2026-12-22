@@ -12,7 +12,7 @@
 - Redis 限流；
 - `Client`：呼叫其他同格式服務 API 的 client。
 
-engine 由 [httpserver](../httpserver/README.zh-TW.md) 執行；錯誤碼來自 [errorx](../errorx/README.zh-TW.md)。
+engine 由 [httpserver](../httpserver/README.zh-TW.md) 執行；錯誤碼來自 `errorx`。
 
 ## 回應格式
 
@@ -89,7 +89,7 @@ func (h *Members) list(c *gin.Context) error {
 
 | Middleware | 保護的路由 | 拒絕時 |
 |---|---|---|
-| `RequireAuth(verifier)` | 已登入使用者的路由：`Authorization: Bearer <access token>` 標頭，由 [authx](../authx/README.zh-TW.md) 驗證 | 401（`Unauthorized`、`TokenExpired`、`InvalidToken`） |
+| `RequireAuth(verifier)` | 已登入使用者的路由：`Authorization: Bearer <access token>` 標頭，由 `authx` 驗證 | 401（`Unauthorized`、`TokenExpired`、`InvalidToken`） |
 | `RequireInternalToken(token)` | 給其他服務呼叫的 HTTP 路由：`X-Internal-Token` 標頭，以固定時間比對。設定的 token 為空時拒絕所有請求 | 403（`Forbidden`） |
 
 通過 `RequireAuth` 後，`Claims(c)` 是 token 的 claims，`SubjectID(c)` 是數字形式的 subject。自己寫的驗證 middleware 用 `SetClaims` 存入驗證過的 claims。

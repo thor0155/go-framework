@@ -4,7 +4,7 @@
 
 `cmder` turns a binary into a set of [cobra](https://github.com/spf13/cobra) subcommands. It runs them as a lifecycle server, so a command has the same components as a server process: its configuration, database connections and logger, all started and closed by the lifecycle. When the command finishes, `cmder` shuts the lifecycle down. An error makes `Lifecycle.Run` return it, so the process exits with a non-zero code. That is what a Kubernetes Job or a CI step needs.
 
-[migrator](../migrator/README.md) is built on it, and so are the operations CLIs of a service (`admin create`, `platform onboard`, …).
+`migrator` is built on it, and so are the operations CLIs of a service (`admin create`, `platform onboard`, …).
 
 ```bash
 ./migrate migrate gorm                          # a command

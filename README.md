@@ -13,10 +13,10 @@ Requires Go 1.27.5+.
 | Package | Purpose |
 |---|---|
 | `obj` | Application lifecycle: components, runners, servers and closeables, started and stopped in phase order ([README](obj/README.md)) |
-| `config` | YAML configuration (viper) with `${ENV:default}` placeholders; build information set with `-ldflags` ([README](config/README.md)) |
-| `logger` | zap logger from configuration ([README](logger/README.md)) |
+| `config` | YAML configuration (viper) with `${ENV:default}` placeholders; build information set with `-ldflags` |
+| `logger` | zap logger from configuration |
 | `cmder` | cobra subcommands run as a lifecycle server ([README](cmder/README.md)) |
-| `migrator` | `migrate` subcommand for gormigrate (MySQL) and MongoDB migrations ([README](migrator/README.md)) |
+| `migrator` | `migrate` subcommand for gormigrate (MySQL) and MongoDB migrations |
 | `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components ([README](db/README.md)) |
 | `mq` | NATS connection and its JetStream context as a lifecycle component ([README](mq/README.md)) |
 | `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged ([README](outbox/README.md)) |
@@ -25,14 +25,14 @@ Requires Go 1.27.5+.
 | `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (metrics, logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown ([README](grpcserver/README.md)) |
 | `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle; `WithMetrics` counts its calls ([README](grpcx/README.md)) |
 | `metrics` | A process's Prometheus metrics as one object, `Registry` (wire: `metrics.ProvideSet`), which the application extends with metrics of its own: gRPC server and client calls by method and code with their time ([go-grpc-middleware's provider](https://github.com/grpc-ecosystem/go-grpc-middleware/tree/main/providers/prometheus)), HTTP requests by method, route pattern and status, started and finished, with their time and body sizes, the Go runtime and the process; `httpserver` serves them at `/metrics` ([README](metrics/README.md)) |
-| `errorx` | Error codes attached to errors ([README](errorx/README.md)) |
-| `authx` | Ed25519-signed JWT access tokens with a revocable token version ([README](authx/README.md)) |
-| `security` | Password hashing, TOTP, secret encryption, random tokens, secret files ([README](security/README.md)) |
+| `errorx` | Error codes attached to errors |
+| `authx` | Ed25519-signed JWT access tokens with a revocable token version |
+| `security` | Password hashing, TOTP, secret encryption, random tokens, secret files |
 | `realtime` | Transport-agnostic realtime messaging: WebSocket or WebTransport, NATS / Redis / local broker, presence ([README](realtime/README.md)) |
-| `ticker` | Run a function periodically as a lifecycle server ([README](ticker/README.md)) |
-| `coroutine` | Run handlers over items phase by phase, concurrently within a phase ([README](coroutine/README.md)) |
+| `ticker` | Run a function periodically as a lifecycle server |
+| `coroutine` | Run handlers over items phase by phase, concurrently within a phase |
 | `testenv` | For tests: MySQL, Redis and NATS (JetStream) containers (the testcontainers modules) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; each may take `StartupTimeout` (3 minutes) to get ready; skipped in `-short` mode or without Docker ([README](testenv/README.md)) |
-| `utils/...` | Small helpers: `cachetime`, `gormtool`, `mongotool`, `nettool`, `slicetool` ([README](utils/README.md)) |
+| `utils/...` | Small helpers: `cachetime`, `gormtool`, `mongotool`, `nettool`, `slicetool` |
 
 ## Getting started
 
