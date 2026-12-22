@@ -1,5 +1,7 @@
 # obj: application lifecycle
 
+[繁體中文](README.zh-TW.md)
+
 `obj` starts and stops everything a process runs: database connections, HTTP servers, background workers, CLI commands. You hand it a list of objects. It sorts each one by the interfaces it implements, initializes and starts them in order, waits for a signal, then shuts them down in order.
 
 ## Interfaces

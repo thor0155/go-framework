@@ -15,15 +15,15 @@ Requires Go 1.27.5+.
 | `obj` | Application lifecycle: components, runners, servers and closeables, started and stopped in phase order ([README](obj/README.md)) |
 | `config` | YAML configuration (viper) with `${ENV:default}` placeholders; build information set with `-ldflags` |
 | `logger` | zap logger from configuration |
-| `cmder` | cobra subcommands run as a lifecycle server |
+| `cmder` | cobra subcommands run as a lifecycle server ([README](cmder/README.md)) |
 | `migrator` | `migrate` subcommand for gormigrate (MySQL) and MongoDB migrations |
-| `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components |
-| `mq` | NATS connection and its JetStream context as a lifecycle component |
-| `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged |
-| `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints, request metrics at `/metrics` |
-| `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, path parameters, Redis rate limiting (per IP or per subject), and a client for other services' envelope APIs |
-| `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (metrics, logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown |
-| `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle; `WithMetrics` counts its calls |
+| `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components ([README](db/README.md)) |
+| `mq` | NATS connection and its JetStream context as a lifecycle component ([README](mq/README.md)) |
+| `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged ([README](outbox/README.md)) |
+| `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints, request metrics at `/metrics` ([README](httpserver/README.md)) |
+| `httpx` | HTTP conventions: response envelope, error code to status mapping, handler adapter, bearer and internal-token middleware, path parameters, Redis rate limiting (per IP or per subject), and a client for other services' envelope APIs ([README](httpx/README.md)) |
+| `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (metrics, logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown ([README](grpcserver/README.md)) |
+| `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle; `WithMetrics` counts its calls ([README](grpcx/README.md)) |
 | `metrics` | A process's Prometheus metrics as one object, `Registry` (wire: `metrics.ProvideSet`), which the application extends with metrics of its own: gRPC server and client calls by method and code with their time ([go-grpc-middleware's provider](https://github.com/grpc-ecosystem/go-grpc-middleware/tree/main/providers/prometheus)), HTTP requests by method, route pattern and status, started and finished, with their time and body sizes, the Go runtime and the process; `httpserver` serves them at `/metrics` ([README](metrics/README.md)) |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
@@ -31,7 +31,7 @@ Requires Go 1.27.5+.
 | `realtime` | Transport-agnostic realtime messaging: WebSocket or WebTransport, NATS / Redis / local broker, presence ([README](realtime/README.md)) |
 | `ticker` | Run a function periodically as a lifecycle server |
 | `coroutine` | Run handlers over items phase by phase, concurrently within a phase |
-| `testenv` | For tests: MySQL, Redis and NATS (JetStream) containers (the testcontainers modules) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; each may take `StartupTimeout` (3 minutes) to get ready; skipped in `-short` mode or without Docker |
+| `testenv` | For tests: MySQL, Redis and NATS (JetStream) containers (the testcontainers modules) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; each may take `StartupTimeout` (3 minutes) to get ready; skipped in `-short` mode or without Docker ([README](testenv/README.md)) |
 | `utils/...` | Small helpers: `cachetime`, `gormtool`, `mongotool`, `nettool`, `slicetool` |
 
 ## Getting started
@@ -106,6 +106,7 @@ import (
 	"github.com/thor0155/go-framework/db"
 	"github.com/thor0155/go-framework/httpserver"
 	"github.com/thor0155/go-framework/logger"
+	"github.com/thor0155/go-framework/metrics"
 	"github.com/thor0155/go-framework/obj"
 	"go.uber.org/zap"
 )
@@ -118,6 +119,7 @@ func GenLogger(configHelper config.ConfigHelper) (*zap.Logger, error) {
 func GenLifecycle(log *zap.Logger, configHelper config.ConfigHelper) (*obj.Lifecycle, error) {
 	wire.Build(
 		db.ProvideSet,         // MySQL, MongoDB, Redis: components in phase 1
+		metrics.ProvideSet,    // the process's metrics, served at /metrics
 		httpserver.ProvideSet, // gin engine and HTTP server
 		handler.ProvideSet,    // the service's routes
 		obj.LifecycleWithObjectsWireSet,
