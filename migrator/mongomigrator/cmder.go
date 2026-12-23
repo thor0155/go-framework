@@ -1,4 +1,6 @@
-package migrator
+// Package mongomigrator is the "migrate mongodb" subcommand, running
+// mongo-migrate migrations; package migrator has the root command and gorm's.
+package mongomigrator
 
 import (
 	"strconv"

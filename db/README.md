@@ -1,10 +1,11 @@
-# db: MySQL, MongoDB and Redis in the lifecycle
+# db: MySQL, Redis and MongoDB in the lifecycle
 
 [繁體中文](README.zh-TW.md)
 
 `db` makes the database connections lifecycle components:
 
-- MySQL through gorm, MongoDB, and Redis (single, sentinel or cluster);
+- MySQL through gorm, and Redis (single, sentinel or cluster);
+- MongoDB, in its own package [`db/mongodb`](#mongodb), so that a program without it does not build its driver;
 - each configured from YAML, connected in phase 1 before any server starts, and closed at shutdown.
 
 It also holds `Transaction`, which runs a MySQL transaction again after a deadlock, and helpers that carry connections in a `context.Context`.
@@ -13,7 +14,7 @@ It also holds `Transaction`, which runs a MySQL transaction again after a deadlo
 
 ```go
 wire.Build(
-	db.ProvideSet,      // the three configs and connections, and db.Objects
+	db.ProvideSet,      // MySQL's and Redis's configs and connections, and db.Objects
 	tracing.ProvideSet, // MySQL and Redis take tracing's binders; tracing.DisabledSet for a program that never traces
 	...
 	provideObjects,
@@ -73,7 +74,7 @@ components:
       poolSize: 20
       minIdleConns: 5
       poolTimeout: 30s
-    mongodb:
+    mongodb:                     # read by db/mongodb
       active: false
       hosts: [mongo:27017]
       dbname: app_db
@@ -128,18 +129,38 @@ ctx = db.WithGorm(ctx, mysql.Session())
 tx := db.GetGorm(ctx) // bound to ctx
 ```
 
-`WithGorm`, `WithRedis` and `WithMongodb` store a connection in a context, and the matching `Get...` functions read it back. `db.NewContext(parent)` does the same with methods: `WithGorm(...)` binds the gorm session to the context, and `GetGorm()` returns it.
+`WithGorm` and `WithRedis` store a connection in a context, and the matching `Get...` functions read it back. `db.NewContext(parent)` does the same with methods: `WithGorm(...)` binds the gorm session to the context, and `GetGorm()` returns it.
+
+## MongoDB
+
+MongoDB is package `db/mongodb`. Package `db` does not import it, so a program that uses only MySQL and Redis does not build the MongoDB driver (about 50 packages). A program with MongoDB adds its set:
+
+```go
+wire.Build(
+	db.ProvideSet,
+	mongodb.ProvideSet, // components.db.mongodb, the connection, and mongodb.Objects
+	...
+)
+```
+
+| Name | Use |
+|---|---|
+| `mongodb.DB` | `Client()`, `Database()` (the configured `dbname`) |
+| `mongodb.New`, `mongodb.Config`, `mongodb.NewConfig` | The component and its configuration |
+| `mongodb.ProvideSet`, `mongodb.Objects` | Wire set, and the component for the lifecycle |
+| `mongodb.WithClient`, `mongodb.ClientFrom` | The client in a context (`ClientFrom` answers nil when there is none) |
+| `mongodbtest.New` | For tests: a `mongodb.DB` in a container (testcontainers, `mongo:8`), started in `Init`, with the database `test`, stopped by `Close` |
+
+Only tests import `db/mongodb/mongodbtest`: it builds testcontainers and the Docker client, which a program's binary does not need. The migrations of MongoDB are package `migrator/mongomigrator`.
 
 ## API
 
 | Name | Use |
 |---|---|
-| `ProvideSet`, `Objects` | Wire set, and the three components for the lifecycle |
+| `ProvideSet`, `Objects` | Wire set, and the two components (MySQL, Redis) for the lifecycle |
 | `MysqlDB` | `Client()` the shared `*gorm.DB`; `Session()` a new session on it, without the conditions of earlier calls |
 | `RedisDB` | `Client()` a `redis.UniversalClient` (single, sentinel or cluster) |
-| `MongoDB` | `Client()`, `Database()` (the configured `dbname`) |
-| `MySQLConfig`, `RedisConfig`, `MongoConfig` | The configuration above |
+| `MySQLConfig`, `RedisConfig` | The configuration above |
 | `Transaction`, `TxAttempts`, `TxBackoff`, `Retryable` | Transactions that retry |
-| `WithGorm`, `GetGorm`, `WithRedis`, `GetRedis`, `WithMongodb`, `GetMongodb`, `Context` | Connections in a context |
-| `NewMockMongoDB` | For tests: a MongoDB in a container (testcontainers, `mongo:8`), started in `Init`, with the database `test` |
-| `DatabasePhase` | The lifecycle phase of the three (1) |
+| `WithGorm`, `GetGorm`, `WithRedis`, `GetRedis`, `Context` | Connections in a context |
+| `DatabasePhase` | The lifecycle phase of the stores, MongoDB's included (1) |

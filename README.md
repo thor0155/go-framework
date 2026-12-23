@@ -16,8 +16,8 @@ Requires Go 1.27.5+.
 | `config` | YAML configuration (viper) with `${ENV:default}` placeholders; build information set with `-ldflags` |
 | `logger` | zap logger from configuration |
 | `cmder` | cobra subcommands run as a lifecycle server ([README](cmder/README.md)) |
-| `migrator` | `migrate` subcommand for gormigrate (MySQL) and MongoDB migrations |
-| `db` | MySQL (gorm), MongoDB and Redis connections as lifecycle components ([README](db/README.md)) |
+| `migrator` | `migrate` subcommand for gormigrate (MySQL) migrations; MongoDB's are `migrator/mongomigrator` (`Set`, or `AllSet` with gorm's) |
+| `db` | MySQL (gorm) and Redis connections as lifecycle components; MongoDB is `db/mongodb`, so a program without it does not build its driver, and `db/mongodb/mongodbtest` its container for tests ([README](db/README.md)) |
 | `mq` | NATS connection and its JetStream context as a lifecycle component ([README](mq/README.md)) |
 | `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged ([README](outbox/README.md)) |
 | `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints, request metrics at `/metrics` ([README](httpserver/README.md)) |
@@ -119,7 +119,7 @@ func GenLogger(configHelper config.ConfigHelper) (*zap.Logger, error) {
 
 func GenLifecycle(log *zap.Logger, configHelper config.ConfigHelper) (*obj.Lifecycle, error) {
 	wire.Build(
-		db.ProvideSet,         // MySQL, MongoDB, Redis: components in phase 1
+		db.ProvideSet,         // MySQL, Redis: components in phase 1 (MongoDB: mongodb.ProvideSet)
 		metrics.ProvideSet,    // the process's metrics, served at /metrics
 		httpserver.ProvideSet, // gin engine and HTTP server
 		handler.ProvideSet,    // the service's routes
