@@ -21,14 +21,20 @@ func newExporter(cfg *Config) (sdktrace.SpanExporter, error) {
 			opts = append(opts, otlptracegrpc.WithInsecure())
 		}
 		exp, err := otlptracegrpc.New(context.Background(), opts...)
-		return exp, errors.Wrap(err, "tracing: grpc exporter")
+		if err != nil {
+			return nil, errors.Wrap(err, "tracing: grpc exporter")
+		}
+		return exp, nil
 	case ProtocolHTTP:
 		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(cfg.Endpoint), otlptracehttp.WithTimeout(cfg.ExportTimeout)}
 		if cfg.Insecure {
 			opts = append(opts, otlptracehttp.WithInsecure())
 		}
 		exp, err := otlptracehttp.New(context.Background(), opts...)
-		return exp, errors.Wrap(err, "tracing: http exporter")
+		if err != nil {
+			return nil, errors.Wrap(err, "tracing: http exporter")
+		}
+		return exp, nil
 	default:
 		return nil, errors.Errorf("tracing: unknown protocol %q, want %q or %q", cfg.Protocol, ProtocolGRPC, ProtocolHTTP)
 	}

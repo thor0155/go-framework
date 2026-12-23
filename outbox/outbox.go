@@ -187,7 +187,10 @@ func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 	if m.Headers == nil {
 		q = q.Omit("headers") // also for a table without the column
 	}
-	return errors.WithStack(q.Create(m).Error)
+	if err := q.Create(m).Error; err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
 // traceHeaders is ctx's trace context as Message.Headers, nil when ctx is

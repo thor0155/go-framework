@@ -115,7 +115,10 @@ func (t *Tracing) Close(ctx context.Context) error {
 	if t.tp == nil {
 		return nil
 	}
-	return errors.WithStack(t.tp.Shutdown(ctx))
+	if err := t.tp.Shutdown(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
 // newResource describes the process: the configured service, the
@@ -136,7 +139,10 @@ func newResource(cfg *Config) (*resource.Resource, error) {
 		resource.WithHost(),
 	)
 	res, err := resource.New(context.Background(), attrs...)
-	return res, errors.Wrap(err, "tracing: resource")
+	if err != nil {
+		return nil, errors.Wrap(err, "tracing: resource")
+	}
+	return res, nil
 }
 
 // Sampler records ratio of the new traces, and follows the parent's decision

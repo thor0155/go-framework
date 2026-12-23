@@ -52,7 +52,10 @@ func AddHeaders(tx *gorm.DB, table string) error {
 		table = DefaultTable
 	}
 	q := tx.Statement.Quote
-	return errors.WithStack(tx.Exec("ALTER TABLE " + q(table) + " ADD COLUMN headers BLOB NULL AFTER payload").Error)
+	if err := tx.Exec("ALTER TABLE " + q(table) + " ADD COLUMN headers BLOB NULL AFTER payload").Error; err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
 // DropHeaders takes an outbox table back to schema version 1.
@@ -61,7 +64,10 @@ func DropHeaders(tx *gorm.DB, table string) error {
 		table = DefaultTable
 	}
 	q := tx.Statement.Quote
-	return errors.WithStack(tx.Exec("ALTER TABLE " + q(table) + " DROP COLUMN headers").Error)
+	if err := tx.Exec("ALTER TABLE " + q(table) + " DROP COLUMN headers").Error; err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
 // DropTable drops an outbox table created by CreateTable.
