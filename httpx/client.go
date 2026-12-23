@@ -12,7 +12,6 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/tracing"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Client calls another service's JSON API whose answers use this package's
@@ -29,6 +28,7 @@ type Client struct {
 	baseURL string
 	header  http.Header
 	http    *http.Client
+	tracing tracing.HTTPClientBinder
 }
 
 type ClientOption func(*Client)
@@ -44,10 +44,17 @@ func WithInternalToken(token string) ClientOption {
 }
 
 // WithHTTPClient replaces the http.Client (its Timeout replaces the timeout
-// given to NewClient). NewClient uses a copy whose transport also records
-// the spans.
+// given to NewClient). With WithTracing, NewClient uses a copy whose
+// transport also records the spans.
 func WithHTTPClient(h *http.Client) ClientOption {
 	return func(c *Client) { c.http = h }
+}
+
+// WithTracing makes each call a client span, from tr (package tracing), whose
+// context goes to the server in the traceparent header; nothing when tracing
+// is inactive.
+func WithTracing(tr tracing.HTTPClientBinder) ClientOption {
+	return func(c *Client) { c.tracing = tr }
 }
 
 // NewClient calls the API at baseURL; timeout bounds each call.
@@ -60,28 +67,12 @@ func NewClient(baseURL string, timeout time.Duration, opts ...ClientOption) *Cli
 	for _, o := range opts {
 		o(c)
 	}
-	traced := *c.http
-	base := traced.Transport
-	if base == nil {
-		base = http.DefaultTransport
+	if c.tracing != nil {
+		traced := *c.http // a copy: the client WithHTTPClient gave stays as it was
+		traced.Transport = c.tracing.HTTPTransport(traced.Transport)
+		c.http = &traced
 	}
-	traced.Transport = gatedTransport{base: base, traced: otelhttp.NewTransport(base,
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + r.URL.Path }))}
-	c.http = &traced
 	return c
-}
-
-// gatedTransport sends through OpenTelemetry's transport, a client span per
-// call carrying the trace to the server, when the process traces (package
-// tracing), else straight through base. Clients are made before tracing is
-// initialized, so the choice is made per call.
-type gatedTransport struct{ base, traced http.RoundTripper }
-
-func (t gatedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if tracing.Enabled() {
-		return t.traced.RoundTrip(r)
-	}
-	return t.base.RoundTrip(r)
 }
 
 // Refused is a 4xx answer: the server did not apply the call.

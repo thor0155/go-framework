@@ -47,7 +47,7 @@
 // headers carry the trace (package tracing) of the change that wrote the
 // message across to whoever handles it: Add stores the trace context of its
 // transaction's context, and JetStreamHandler sends it with the message, so
-// the consumer's span (mq.StartConsume) joins the same trace. A table
+// the consumer's span (tracing's StartConsume) joins the same trace. A table
 // without the column (schema version 1) works as before, without it.
 //
 // Pending rows are locked with SELECT ... FOR UPDATE SKIP LOCKED, so several
@@ -64,7 +64,6 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/tracing"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -86,16 +85,17 @@ type Message struct {
 	PublishedAt *time.Time
 }
 
-// TraceContext returns ctx in the trace m.Headers carries.
-func (m *Message) TraceContext(ctx context.Context) context.Context {
+// TraceCarrier is the trace context m.Headers holds, for a
+// tracing.Propagator's Extract; nil when it holds none.
+func (m *Message) TraceCarrier() propagation.TextMapCarrier {
 	if len(m.Headers) == 0 {
-		return ctx
+		return nil
 	}
 	var c propagation.MapCarrier
 	if json.Unmarshal(m.Headers, &c) != nil {
-		return ctx
+		return nil
 	}
-	return otel.GetTextMapPropagator().Extract(ctx, c)
+	return c
 }
 
 // Store reads and writes the outbox table, or with Scope the messages of some
@@ -104,6 +104,7 @@ type Store struct {
 	table   string
 	topics  []string // nil: every topic
 	headers *columnCheck
+	tracing tracing.Propagator
 }
 
 // columnCheck remembers whether the table has the headers column, once it
@@ -114,12 +115,17 @@ type columnCheck struct {
 	has   bool
 }
 
-// NewStore uses table, or DefaultTable when table is empty.
-func NewStore(table string) *Store {
+// NewStore uses table, or DefaultTable when table is empty. Add keeps the
+// trace context of each message's change through tr (package tracing):
+// nothing when tracing is inactive; nil means tracing.Disabled.
+func NewStore(table string, tr tracing.Propagator) *Store {
 	if table == "" {
 		table = DefaultTable
 	}
-	return &Store{table: table, headers: &columnCheck{}}
+	if tr == nil {
+		tr = tracing.Disabled()
+	}
+	return &Store{table: table, headers: &columnCheck{}, tracing: tr}
 }
 
 // Scope returns a Store of the same table limited to topics: Add refuses
@@ -132,7 +138,7 @@ func (s *Store) Scope(topics ...string) *Store {
 	if s.topics != nil {
 		panic("outbox: Scope of a scope")
 	}
-	return &Store{table: s.table, topics: append([]string(nil), topics...), headers: s.headers}
+	return &Store{table: s.table, topics: append([]string(nil), topics...), headers: s.headers, tracing: s.tracing}
 }
 
 // Table returns the table name.
@@ -174,7 +180,7 @@ func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 		payload = []byte{} // the column is NOT NULL
 	}
 	m := &Message{Topic: topic, Payload: payload, CreatedAt: time.Now()}
-	if h := traceHeaders(tx.Statement.Context); h != nil {
+	if h := s.traceHeaders(tx.Statement.Context); h != nil {
 		has, err := s.hasHeaders(tx)
 		if err != nil {
 			return err
@@ -194,13 +200,13 @@ func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 }
 
 // traceHeaders is ctx's trace context as Message.Headers, nil when ctx is
-// in no trace or the process does not trace (package tracing).
-func traceHeaders(ctx context.Context) []byte {
-	if ctx == nil || !tracing.Enabled() {
+// in no trace or tracing is inactive.
+func (s *Store) traceHeaders(ctx context.Context) []byte {
+	if ctx == nil {
 		return nil
 	}
 	c := propagation.MapCarrier{}
-	otel.GetTextMapPropagator().Inject(ctx, c)
+	s.tracing.Inject(ctx, c)
 	if len(c) == 0 {
 		return nil
 	}

@@ -7,12 +7,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/config"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 )
 
 func sample(s sdktrace.Sampler, parent context.Context, kind trace.SpanKind) sdktrace.SamplingDecision {
@@ -90,32 +95,101 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, "prod", c.Environment)
 }
 
-func TestInitNeedsServiceAndEndpoint(t *testing.T) {
-	err := New(&Config{Active: true, Endpoint: "tempo:4317"}, zap.NewNop()).Init()
+func TestNewNeedsServiceAndEndpoint(t *testing.T) {
+	_, err := New(&Config{Active: true, Endpoint: "tempo:4317"}, zap.NewNop())
 	assert.ErrorContains(t, err, "serviceName")
-	err = New(&Config{Active: true, ServiceName: "svc"}, zap.NewNop()).Init()
+	_, err = New(&Config{Active: true, ServiceName: "svc"}, zap.NewNop())
 	assert.ErrorContains(t, err, "endpoint")
 }
 
-// The exporter connects when it first sends, so Init succeeds with no
+// The exporter connects when it first sends, so New succeeds with no
 // receiver, and Close gives up on the spans it cannot send within ctx.
-func TestInitAndClose(t *testing.T) {
+func TestNewAndClose(t *testing.T) {
 	cfg := &Config{Active: true, ServiceName: "svc", Endpoint: "127.0.0.1:1", Insecure: true}
 	cfg.ApplyDefaults()
-	tr := New(cfg, zap.NewNop())
+	tr, err := New(cfg, zap.NewNop())
+	require.NoError(t, err)
 	assert.True(t, tr.Active())
 	assert.Equal(t, Phase, tr.Phase())
 	require.NoError(t, tr.Init())
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	_ = tr.Close(ctx)
-	assert.NoError(t, New(cfg, zap.NewNop()).Close(context.Background()), "closing one never initialised")
 }
 
 func TestUnknownProtocol(t *testing.T) {
 	cfg := &Config{Active: true, ServiceName: "svc", Endpoint: "tempo:4317", Protocol: "udp"}
 	cfg.ApplyDefaults()
-	assert.ErrorContains(t, New(cfg, zap.NewNop()).Init(), `unknown protocol "udp"`)
+	_, err := New(cfg, zap.NewNop())
+	assert.ErrorContains(t, err, `unknown protocol "udp"`)
+}
+
+// Inactive (and nil), every method steps aside: no-op tracers and spans,
+// nothing bound, injected or extracted.
+func TestInactiveStepsAside(t *testing.T) {
+	inactive, err := New(&Config{}, zap.NewNop())
+	require.NoError(t, err)
+	var nilTracing *Tracing
+	for name, tr := range map[string]*Tracing{"inactive": inactive, "disabled": Disabled(), "nil": nilTracing} {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, tr.Active())
+			_, span := tr.Tracer("x").Start(context.Background(), "x")
+			assert.False(t, span.IsRecording())
+
+			ctx := parent(true) // in a sampled trace
+			c := propagation.MapCarrier{}
+			tr.Inject(ctx, c)
+			assert.Empty(t, c)
+			c = propagation.MapCarrier{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+			assert.Equal(t, context.Background(), tr.Extract(context.Background(), c))
+
+			pctx, span := tr.StartPublish(context.Background(), Message{System: "nats", Destination: "a", Carrier: c})
+			assert.False(t, span.IsRecording())
+			assert.Equal(t, context.Background(), pctx)
+
+			assert.Empty(t, tr.GinMiddleware(nil))
+			assert.Equal(t, http.DefaultTransport, tr.HTTPTransport(http.DefaultTransport))
+			assert.Equal(t, grpc.EmptyDialOption{}, tr.GRPCDialOption())
+			assert.Equal(t, grpc.EmptyServerOption{}, tr.GRPCServerOption(nil))
+			assert.NoError(t, tr.Close(context.Background()))
+		})
+	}
+}
+
+// StartPublish writes the producer span into the carrier, and StartConsume
+// continues it: the consumer span is the child of the producer's.
+func TestMessagingCarriesTheTrace(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tr := FromProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans), sdktrace.WithSampler(Sampler(1))))
+	ctx, req := tr.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+
+	header := propagation.MapCarrier{}
+	_, send := tr.StartPublish(ctx, Message{System: "kafka", Destination: "orders", Carrier: header})
+	End(send, nil)
+	req.End()
+	assert.Contains(t, header, "traceparent")
+
+	_, process := tr.StartConsume(context.Background(), Message{System: "kafka", Destination: "orders",
+		Carrier: header, ConsumerGroup: "billing"})
+	End(process, errors.New("boom"))
+
+	ended := spans.Ended()
+	require.Len(t, ended, 3)
+	sendSpan, processSpan := ended[0], ended[2]
+	assert.Equal(t, "send orders", sendSpan.Name())
+	assert.Equal(t, trace.SpanKindProducer, sendSpan.SpanKind())
+	assert.Equal(t, "process orders", processSpan.Name())
+	assert.Equal(t, trace.SpanKindConsumer, processSpan.SpanKind())
+	assert.Equal(t, sendSpan.SpanContext().TraceID(), processSpan.SpanContext().TraceID())
+	assert.Equal(t, sendSpan.SpanContext().SpanID(), processSpan.Parent().SpanID())
+	assert.Equal(t, otelcodes.Error, processSpan.Status().Code, "End marks the failure")
+	attrs := map[string]string{}
+	for _, a := range processSpan.Attributes() {
+		attrs[string(a.Key)] = a.Value.Emit()
+	}
+	assert.Equal(t, "kafka", attrs["messaging.system.name"])
+	assert.Equal(t, "orders", attrs["messaging.destination.name"])
+	assert.Equal(t, "billing", attrs["messaging.consumer.group.name"])
 }
 
 // Over OTLP/HTTP the spans go to /v1/traces of the endpoint, as protobuf.
@@ -133,9 +207,9 @@ func TestHTTPProtocolSendsTheSpans(t *testing.T) {
 	cfg := &Config{Active: true, ServiceName: "svc", Endpoint: strings.TrimPrefix(srv.URL, "http://"),
 		Insecure: true, Protocol: ProtocolHTTP}
 	cfg.ApplyDefaults()
-	tr := New(cfg, zap.NewNop())
-	require.NoError(t, tr.Init())
-	_, span := tr.tp.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+	tr, err := New(cfg, zap.NewNop())
+	require.NoError(t, err)
+	_, span := tr.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
 	span.End()
 	require.NoError(t, tr.Close(context.Background()), "sends the batch")
 

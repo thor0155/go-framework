@@ -50,7 +50,7 @@ func streamMsgs(t *testing.T, m mq.NatsMQ, stream string) uint64 {
 
 func TestJetStreamHandlerPublishes(t *testing.T) {
 	m := connect(t, "pubs")
-	h := JetStreamHandler(m, "svc", 0)
+	h := JetStreamHandler(m, nil, "svc", 0)
 	n, err := h.Handle(context.Background(), msgs("pubs.a", "pubs.b", "pubs.c"))
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
@@ -61,7 +61,7 @@ func TestJetStreamHandlerPublishes(t *testing.T) {
 // done) is dropped by the stream: same message IDs.
 func TestJetStreamHandlerDeduplicates(t *testing.T) {
 	m := connect(t, "dups")
-	h := JetStreamHandler(m, "svc", 0)
+	h := JetStreamHandler(m, nil, "svc", 0)
 	for range 2 {
 		n, err := h.Handle(context.Background(), msgs("dups.a", "dups.b"))
 		require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestJetStreamHandlerDeduplicates(t *testing.T) {
 	}
 	assert.EqualValues(t, 2, streamMsgs(t, m, "dups"))
 	// another table's messages with the same IDs are kept
-	n, err := JetStreamHandler(m, "other", 0).Handle(context.Background(), msgs("dups.a"))
+	n, err := JetStreamHandler(m, nil, "other", 0).Handle(context.Background(), msgs("dups.a"))
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.EqualValues(t, 3, streamMsgs(t, m, "dups"))
@@ -79,7 +79,7 @@ func TestJetStreamHandlerDeduplicates(t *testing.T) {
 // count.
 func TestJetStreamHandlerStopsAtFailure(t *testing.T) {
 	m := connect(t, "part")
-	h := JetStreamHandler(m, "svc", time.Second)
+	h := JetStreamHandler(m, nil, "svc", time.Second)
 	n, err := h.Handle(context.Background(), msgs("part.a", "nostream.b", "part.c"))
 	require.Error(t, err)
 	assert.Equal(t, 1, n)
@@ -88,7 +88,7 @@ func TestJetStreamHandlerStopsAtFailure(t *testing.T) {
 
 func TestJetStreamHandlerNotConnected(t *testing.T) {
 	m := mq.NewNatsMQ(&mq.NatsConfig{}, zap.NewNop()) // no Init
-	n, err := JetStreamHandler(m, "svc", 0).Handle(context.Background(), msgs("a"))
+	n, err := JetStreamHandler(m, nil, "svc", 0).Handle(context.Background(), msgs("a"))
 	require.Error(t, err)
 	assert.Equal(t, 0, n)
 }

@@ -4,7 +4,7 @@
 
 `tracing` sends a service's spans to an OpenTelemetry (OTLP) receiver such as Grafana Tempo. A span is one step of handling something, such as a request, a call, a statement or a publish, with its start, its duration and its result. The spans of one request, across every service it reaches, share a trace id and form its trace.
 
-The framework's servers and clients make the spans: a service built on them only adds `tracing.ProvideSet` and its configuration. They record into the OpenTelemetry globals, which this package sets. Tracing is off by default: then the framework installs no OpenTelemetry instrumentation at all, and a service neither records spans nor passes a trace context on ([Off by default](#off-by-default)).
+The framework's servers, clients and stores make the spans. Each takes from wire the small interface of `tracing` it needs (`tracing.MySQLBinder`, `tracing.Messaging`, …), which the one `*tracing.Tracing` implements; nothing goes through the OpenTelemetry globals. A service built on them only adds `tracing.ProvideSet` and its configuration. Tracing is off by default: then every interface steps aside, and a service neither records spans nor passes a trace context on ([Off by default](#off-by-default)).
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
         PS["grpcserver / httpserver<br/>server span"] --> PDB["MySQL<br/>client spans"]
     end
     subgraph admin["admin"]
-        AC["mq.StartConsume<br/>process &lt;topic&gt;"]
+        AC["StartConsume<br/>process &lt;topic&gt;"]
     end
     GC -->|"traceparent<br/>(gRPC metadata, HTTP header)"| PS
     GP -->|"traceparent<br/>(NATS header)"| AC
@@ -31,26 +31,53 @@ With wire, add `tracing.ProvideSet` and its `Objects` to the lifecycle:
 
 ```go
 wire.Build(
-	tracing.ProvideSet, // *tracing.Tracing, tracing.Objects
+	tracing.ProvideSet, // *tracing.Tracing, each interface bound to it, tracing.Objects
 	...
 )
 
 func provideObjects(..., tr tracing.Objects) obj.Objects { ... append(results, tr...) ... }
 ```
 
-Active, `Init` (phase 2, before the databases and queues) sets the tracer provider and the propagator (W3C Trace Context and Baggage) and turns tracing on (`tracing.Enabled`); `Close` (after them) sends the spans still buffered.
+`tracing.New` builds the tracer provider and its OTLP exporter, which connects only when it first sends, so the servers and clients wire builds next trace from the start. `Close` (phase 2, after the databases and queues) sends the spans still buffered.
+
+### The interfaces
+
+A component takes the least it needs; `*tracing.Tracing` implements them all, and `tracing.ProvideSet` binds each to it.
+
+| Interface | Methods | Taken by |
+|---|---|---|
+| `Tracers` | `Tracer(name)` | `realtime.NewServer`, an application's own spans |
+| `Propagator` | `Inject(ctx, carrier)`, `Extract(ctx, carrier)` | `outbox.NewStore`, `outbox.JetStreamHandler` |
+| `Messaging` | `StartPublish(ctx, Message)`, `StartConsume(ctx, Message)` | `outbox.JetStreamHandler`, consumers |
+| `MySQLBinder` | `OpenMySQL(dsn)` | `db.NewMysqlDB` |
+| `RedisBinder` | `BindRedis(client)` | `db.NewRedisDB`, realtime's dedicated Redis |
+| `HTTPServerBinder` | `GinMiddleware(skip)` | `httpserver.NewGinRouter` |
+| `HTTPClientBinder` | `HTTPTransport(base)` | `httpx.WithTracing` |
+| `GRPCServerBinder` | `GRPCServerOption(skip)` | `grpcserver.New` |
+| `GRPCClientBinder` | `GRPCDialOption()` | `grpcx.Dial`'s options, from the application |
+| `Provider` | all of the above | |
+
+The clients an application makes itself take theirs as an option:
+
+```go
+cc, err := grpcx.Dial("platform", target, timeout, tr.GRPCDialOption()) // tr tracing.GRPCClientBinder
+c := httpx.NewClient(baseURL, timeout, httpx.WithTracing(tr))           // tr tracing.HTTPClientBinder
+```
+
+A constructor given nil uses `tracing.Disabled()`, so tests that do not look at spans pass nil.
 
 ### Off by default
 
-Inactive, the lifecycle never initializes the component, `tracing.Enabled()` stays false, and the framework skips OpenTelemetry altogether:
+Inactive, the lifecycle never initializes the component, and every interface steps aside:
 
 | Where | Off |
 |---|---|
-| `db` | MySQL is opened with the plain driver, without otelsql; Redis without redisotel's hooks |
-| `httpserver`, `httpx`, `grpcserver`, `grpcx` | Their OpenTelemetry middleware, transport and stats handler are in place but step aside, one atomic load per request or call: servers and clients are built before the lifecycle initializes tracing, so the choice is made per call |
-| `realtime`, `mq`, `outbox` | No span; no trace context read from or written into headers and outbox rows |
+| `db` | `OpenMySQL` opens the plain driver, without otelsql; `BindRedis` hooks nothing |
+| `httpserver`, `grpcserver` | No middleware (`GinMiddleware` gives none), an empty server option |
+| `httpx`, `grpcx` | The transport as it was, an empty dial option |
+| `realtime`, `outbox`, consumers | No-op tracers and spans; nothing read from or written into headers and outbox rows |
 
-So a service without a receiver pays nothing for tracing, and turning it on is a configuration change (`active: true`), with no rebuild. A service that does not build the component at all is the same as an inactive one.
+So a service without a receiver pays nothing for tracing, and turning it on is a configuration change (`active: true`), with no rebuild.
 
 ## Configuration
 
@@ -90,13 +117,13 @@ Spans go out in OTLP, OpenTelemetry's standard protocol, which every receiver ta
 |---|---|---|---|
 | `httpserver` | Each request, continuing the caller's `traceparent` header; not the probes or `/metrics` | The route: `GET /api/game/v1/games/:code` | server |
 | `grpcserver` | Each call, continuing the caller's trace; not the health service | `platform.v1.WalletService/Debit` | server |
-| `grpcx.Dial` | Each call; sends the trace in the metadata | the same | client |
-| `httpx.Client` | Each call; sends the `traceparent` header | `POST /api/platform/v1/...` | client |
+| `grpcx.Dial` with `GRPCDialOption` | Each call; sends the trace in the metadata | the same | client |
+| `httpx.Client` with `WithTracing` | Each call; sends the `traceparent` header | `POST /api/platform/v1/...` | client |
 | `realtime` | Each message of a type named with `Router.Trace` | `realtime SpinRequest` | server |
 | `db` (MySQL) | Each statement, transaction begin, commit and rollback, in gorm's `WithContext` context | `sql.stmt.exec`, `sql.stmt.query` (gorm prepares its statements), `sql.conn.begin_tx`, `sql.tx.commit`, … | client |
 | `db` (Redis) | Each command and pipeline | `get`, `set`, `pipeline …` | client |
 | `outbox.JetStreamHandler` | Each publish of a message written in a trace | `send <topic>` | producer |
-| `mq.StartConsume` | The handling of a JetStream message, a child of its publish | `process <subject>` | consumer |
+| `StartConsume` | The handling of a message, a child of its publish | `process <subject>` | consumer |
 
 Nothing a span records is a value:
 - MySQL spans keep the SQL with `?`, never the arguments.
@@ -127,32 +154,45 @@ log.Warn("debit refused", append(tracing.LogFields(ctx), zap.String("user", id))
 
 In Grafana, Loki's derived field turns `trace_id` into a link to the trace, and Tempo's "logs for this span" queries Loki for it.
 
-## Messages across NATS
+## Messages
 
-The outbox writes a message in the business transaction, and a worker publishes it later, outside the request. The trace goes along with the row:
-- `outbox.Store.Add` stores the trace context of the transaction's context (`db.WithContext(ctx).Transaction(...)`) in the row's `headers` column. The column comes with schema version 2, `outbox.AddHeaders`; a table without it works as before, without traces.
-- `outbox.JetStreamHandler` publishes the message in a producer span of that trace, and puts its context in the NATS header (`traceparent`).
-- The consumer starts its span with `mq.StartConsume(ctx, msg)`, a child of the publish, and handles the message in its context:
+`Messaging` starts the spans of messages whatever the broker. A `tracing.Message` describes one: its system (`nats`, `kafka`), destination (subject, topic), header as a carrier, and, consuming, its consumer group. The broker's package builds it, so a span's name, kind and attributes (`messaging.system.name`, `messaging.destination.name`, `messaging.operation.type`, `messaging.consumer.group.name`) are the same for every broker, and TraceQL finds them alike.
 
 ```go
+// publish: StartPublish writes the trace into the header
+nm := nats.NewMsg(subject)
+ctx, span := tr.StartPublish(ctx, mq.PublishMessage(subject, nm.Header))
+_, err := js.PublishMsg(ctx, nm)
+tracing.End(span, err) // records err and marks the span failed
+
+// consume: StartConsume continues the trace the header carries
 func (c *Consumer) handle(msg jetstream.Msg) {
-	ctx, span := mq.StartConsume(c.ctx, msg)
+	ctx, span := c.tracing.StartConsume(c.ctx, mq.ConsumeMessage(msg))
 	defer span.End()
 	...
 }
 ```
 
-`mq.InjectTrace` and `mq.ExtractTrace` carry the context in the header of any other NATS message.
+Another broker (Kafka, say) needs only its two adapters, a `propagation.TextMapCarrier` over its header and the functions that build the `tracing.Message`; `mq.HeaderCarrier` is NATS's. `Inject` and `Extract` carry a trace in any other carrier.
+
+### Across the outbox
+
+The outbox writes a message in the business transaction, and a worker publishes it later, outside the request. The trace goes along with the row:
+- `outbox.Store.Add` stores the trace context of the transaction's context (`db.WithContext(ctx).Transaction(...)`) in the row's `headers` column. The column comes with schema version 2, `outbox.AddHeaders`; a table without it works as before, without traces.
+- `outbox.JetStreamHandler` extracts it (`Message.TraceCarrier`), publishes the message in a producer span of that trace, and puts its context in the NATS header (`traceparent`).
+- The consumer's `StartConsume` continues it.
 
 ## In tests
 
-`tracingtest.Recorder()` installs, once per test binary, a tracer provider that records the spans the production sampler keeps, turns tracing on, and returns the recorder; `tracingtest.Ended(name)` returns the ended spans of a name. Once only: the packages' tracers keep the first provider set. `tracingtest.Disabled(t)` turns tracing off for one test, to check the untraced path.
+`tracingtest.New(t)` is a `*tracingtest.Recorder` of the test's own: an active `*tracing.Tracing` that records, in memory, the spans the production sampler keeps. Give it to the component under test; `Ended()` and `Named(name)` return the ended spans. Tests share nothing, and the untraced path is tested by giving `tracing.Disabled()` (or nil).
 
 ```go
-func TestCallCarriesTheTrace(t *testing.T) {
-	tracingtest.Recorder()
+func TestClientCarriesTheTrace(t *testing.T) {
+	rec := tracingtest.New(t)
+	c := httpx.NewClient(srv.URL, time.Second, httpx.WithTracing(rec))
+	ctx, req := rec.Tracer("test").Start(context.Background(), "request")
 	...
-	spans := tracingtest.Ended("POST /internal/v1/debit")
+	spans := rec.Named("POST /internal/v1/debit")
 }
 ```
 
@@ -160,17 +200,17 @@ func TestCallCarriesTheTrace(t *testing.T) {
 
 | Name | Use |
 |---|---|
-| `ProvideSet` | wire: `ProvideConfig`, `New`, `ProvideObjects` |
+| `ProvideSet` | wire: `ProvideConfig`, `New`, every interface bound to `*Tracing`, `ProvideObjects` |
 | `Config`, `ProvideConfig` | The configuration at `components.tracing` |
-| `New(cfg, logger)` | The lifecycle component |
-| `Tracing.Init`, `Tracing.Close` | Installs the exporting tracer provider; sends the last spans |
-| `Enabled()` | Whether the process traces; what the framework's instrumentation checks |
-| `Install(tp)`, `SetEnabled(on)` | Installs a tracer provider and the propagator and turns tracing on (what `Init` does); turns it on or off |
-| `StatsHandler(h)` | A gRPC stats handler that hands over to h only while `Enabled` |
-| `Sampler(ratio)` | The sampler `Init` uses |
+| `New(cfg, logger)` | The `*Tracing` of cfg, a lifecycle component |
+| `Tracing.Active`, `Tracing.Close` | Whether it records and sends; sends the last spans |
+| `Disabled()`, `FromProvider(tp)` | An inactive `*Tracing`; an active one on a provider of one's own (tests) |
+| `Tracers`, `Propagator`, `Messaging`, `MySQLBinder`, `RedisBinder`, `HTTPServerBinder`, `HTTPClientBinder`, `GRPCServerBinder`, `GRPCClientBinder`, `Provider` | The interfaces ([above](#the-interfaces)) |
+| `Message`, `End(span, err)` | A message for its span; ending a span with its error |
+| `Sampler(ratio)` | The sampler `New` uses |
 | `LogFields(ctx)`, `TraceID(ctx)` | The `trace_id` and `span_id` of ctx's recorded span |
 | `TraceIDKey`, `SpanIDKey` | `trace_id`, `span_id` |
-| `tracingtest.Recorder`, `tracingtest.Ended`, `tracingtest.Disabled` | Spans in tests; tracing off for a test |
+| `tracingtest.New`, `Recorder.Ended`, `Recorder.Named` | Spans in tests |
 
 ## Not covered
 

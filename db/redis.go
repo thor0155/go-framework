@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/tracing"
@@ -20,18 +19,26 @@ type RedisDB interface {
 }
 
 type redisDB struct {
-	logger *zap.Logger
-	cfg    *RedisConfig
-	client redis.UniversalClient
-	name   string
+	logger  *zap.Logger
+	cfg     *RedisConfig
+	tracing tracing.RedisBinder
+	client  redis.UniversalClient
+	name    string
 }
 
-func NewRedisDB(cfg *RedisConfig, logger *zap.Logger) RedisDB {
+// NewRedisDB connects to the Redis of cfg in Init, and binds the client to tr
+// (package tracing): traced when tracing is active. nil means
+// tracing.Disabled.
+func NewRedisDB(cfg *RedisConfig, tr tracing.RedisBinder, logger *zap.Logger) RedisDB {
+	if tr == nil {
+		tr = tracing.Disabled()
+	}
 	name := "redis"
 	return &redisDB{
-		name:   name,
-		logger: logger.Named(name),
-		cfg:    cfg,
+		name:    name,
+		logger:  logger.Named(name),
+		cfg:     cfg,
+		tracing: tr,
 	}
 }
 
@@ -70,13 +77,8 @@ func (r *redisDB) Init() error {
 	default:
 		return errors.Errorf("unknown redis mode '%v'", r.cfg.Mode)
 	}
-	// When the process traces (package tracing, initialized before the
-	// databases), each command and pipeline is a client span in the trace of
-	// its context: the command's name only, never its keys or values.
-	if tracing.Enabled() {
-		if err = redisotel.InstrumentTracing(r.client, redisotel.WithDBStatement(false), redisotel.WithDialFilter(true)); err != nil {
-			return errors.WithStack(err)
-		}
+	if err = r.tracing.BindRedis(r.client); err != nil {
+		return err
 	}
 
 	var pong string

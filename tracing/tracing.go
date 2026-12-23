@@ -1,12 +1,13 @@
 // Package tracing sends a process's spans to an OpenTelemetry (OTLP)
-// receiver, such as Grafana Tempo, and is the one place that sets up the
-// OpenTelemetry globals the framework's servers and clients record into. See
+// receiver, such as Grafana Tempo. Its Tracing object is what the
+// framework's components trace through: they take the small interfaces it
+// implements (interfaces.go), and it never sets the OpenTelemetry globals'
+// tracer provider or propagator. Inactive, every method steps aside. See
 // README.md.
 package tracing
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/obj"
@@ -16,10 +17,11 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/zap"
 )
 
-// Phase is the lifecycle phase of tracing: set up before every other
+// Phase is the lifecycle phase of tracing: initialized before every other
 // component (databases and message queues are phase 1), and closed after
 // them, so the spans of the last requests are still sent.
 const Phase int = 2
@@ -27,98 +29,109 @@ const Phase int = 2
 // Name is the lifecycle name.
 const Name = "tracing"
 
-// Tracing is a lifecycle component: Init sets the global tracer provider,
-// Close sends the spans still buffered and stops.
+// instrumentation names the tracer of the spans this package starts itself
+// (messaging).
+const instrumentation = "github.com/thor0155/go-framework/tracing"
+
+// Tracing holds the process's tracer provider and propagator, and implements
+// every interface of interfaces.go. Active, spans are batched and sent in the
+// background; inactive (or nil), every method steps aside: no-op tracers, no
+// instrumentation bound, nothing injected or extracted.
 type Tracing struct {
 	cfg    *Config
 	logger *zap.Logger
-	tp     *sdktrace.TracerProvider
+	tp     *sdktrace.TracerProvider // nil: inactive
+	prop   propagation.TextMapPropagator
 }
 
 var (
 	_ obj.Component = (*Tracing)(nil)
 	_ obj.Closeable = (*Tracing)(nil)
 	_ obj.Phaseable = (*Tracing)(nil)
+	_ Provider      = (*Tracing)(nil)
 )
 
-// New returns the component. Inactive, the lifecycle never initializes it,
-// and the process has no tracing at all (see Enabled).
-func New(cfg *Config, logger *zap.Logger) *Tracing {
-	return &Tracing{cfg: cfg, logger: logger.Named(Name)}
-}
-
-var enabled atomic.Bool
-
-// Enabled reports whether this process traces: true once Init (or Install)
-// has run. Until then, and for good in a process whose tracing is inactive,
-// the framework's servers and clients skip OpenTelemetry altogether: MySQL
-// and Redis are opened without instrumentation, and the HTTP and gRPC
-// servers and clients, realtime, mq and outbox neither record spans nor read
-// or pass on a trace context. Tracing is initialized before the other
-// components (Phase), so it is set before they open their connections and
-// before any request.
-func Enabled() bool { return enabled.Load() }
-
-// SetEnabled turns the framework's instrumentation on or off. Install turns
-// it on; a test of the untraced path turns it off for its run.
-func SetEnabled(on bool) { enabled.Store(on) }
-
-// Install makes tp the global tracer provider, sets the global propagator to
-// W3C Trace Context and Baggage, and turns the framework's instrumentation
-// on (Enabled). Init does it with the OTLP exporter; a test does it with a
-// recording provider (package tracingtest).
-func Install(tp trace.TracerProvider) {
-	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-	SetEnabled(true)
-}
-
-func (t *Tracing) Name() string { return Name }
-func (t *Tracing) Phase() int   { return Phase }
-func (t *Tracing) Active() bool { return t.cfg.Active }
-
-// Init makes the exporter, which connects when it first sends, and sets the
-// global tracer provider: spans are batched and sent in the background.
-func (t *Tracing) Init() error {
-	cfg := t.cfg
+// New makes the tracing of cfg. Active, it builds the OTLP exporter, which
+// connects only when it first sends, and the tracer provider, so components
+// built before the lifecycle starts (servers, clients) trace from the start.
+func New(cfg *Config, logger *zap.Logger) (*Tracing, error) {
+	t := &Tracing{cfg: cfg, logger: logger.Named(Name)}
+	if !cfg.Active {
+		return t, nil
+	}
 	if cfg.ServiceName == "" {
-		return errors.New("tracing: serviceName is empty")
+		return nil, errors.New("tracing: serviceName is empty")
 	}
 	if cfg.Endpoint == "" {
-		return errors.New("tracing: endpoint is empty")
+		return nil, errors.New("tracing: endpoint is empty")
 	}
 	exp, err := newExporter(cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	res, err := newResource(cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	t.tp = sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exp),
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(Sampler(cfg.SampleRatio)),
 	)
-	Install(t.tp)
+	t.prop = newPropagator()
+	return t, nil
+}
+
+// FromProvider is an active Tracing on tp, outside the lifecycle: for tests
+// (package tracingtest), or a process that sets up its own SDK.
+func FromProvider(tp *sdktrace.TracerProvider) *Tracing {
+	return &Tracing{cfg: &Config{Active: true}, logger: zap.NewNop(), tp: tp, prop: newPropagator()}
+}
+
+// Disabled is an inactive Tracing: what to give a component that should not
+// trace, in tests above all. Components given nil use it too.
+func Disabled() *Tracing { return &Tracing{cfg: &Config{}, logger: zap.NewNop()} }
+
+// newPropagator is the W3C Trace Context and Baggage, the propagator of
+// every carrier: HTTP and NATS headers, gRPC metadata, outbox rows.
+func newPropagator() propagation.TextMapPropagator {
+	return propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
+}
+
+func (t *Tracing) Name() string { return Name }
+func (t *Tracing) Phase() int   { return Phase }
+
+// Active reports whether this Tracing records and sends spans.
+func (t *Tracing) Active() bool { return t != nil && t.tp != nil }
+
+// Init logs the exporter's errors, which OpenTelemetry reports through its
+// error handler, as warnings. The lifecycle runs it only when active.
+func (t *Tracing) Init() error {
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 		t.logger.Warn("opentelemetry", zap.Error(err))
 	}))
-	t.logger.Info("tracing started", zap.String("endpoint", cfg.Endpoint), zap.String("protocol", cfg.Protocol),
-		zap.String("service", cfg.ServiceName),
-		zap.Float64("sampleRatio", cfg.SampleRatio))
+	t.logger.Info("tracing started", zap.String("endpoint", t.cfg.Endpoint), zap.String("protocol", t.cfg.Protocol),
+		zap.String("service", t.cfg.ServiceName), zap.Float64("sampleRatio", t.cfg.SampleRatio))
 	return nil
 }
 
 // Close sends the buffered spans, within ctx, and stops the provider.
 func (t *Tracing) Close(ctx context.Context) error {
-	if t.tp == nil {
+	if !t.Active() {
 		return nil
 	}
 	if err := t.tp.Shutdown(ctx); err != nil {
 		return errors.WithStack(err)
 	}
 	return nil
+}
+
+// Tracer implements Tracers.
+func (t *Tracing) Tracer(name string) trace.Tracer {
+	if !t.Active() {
+		return noop.NewTracerProvider().Tracer(name)
+	}
+	return t.tp.Tracer(name)
 }
 
 // newResource describes the process: the configured service, the
@@ -143,27 +156,4 @@ func newResource(cfg *Config) (*resource.Resource, error) {
 		return nil, errors.Wrap(err, "tracing: resource")
 	}
 	return res, nil
-}
-
-// Sampler records ratio of the new traces, and follows the parent's decision
-// for a span in a trace that arrived. A new trace that would start with a
-// client or producer span is never recorded: those come from background
-// work (a worker polling its table, a cache refresh), not from a request or
-// a message, and would bury the traces worth looking at.
-func Sampler(ratio float64) sdktrace.Sampler {
-	return sdktrace.ParentBased(rootSampler{next: sdktrace.TraceIDRatioBased(ratio)})
-}
-
-type rootSampler struct{ next sdktrace.Sampler }
-
-func (s rootSampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
-	if p.Kind == trace.SpanKindClient || p.Kind == trace.SpanKindProducer {
-		return sdktrace.SamplingResult{Decision: sdktrace.Drop,
-			Tracestate: trace.SpanContextFromContext(p.ParentContext).TraceState()}
-	}
-	return s.next.ShouldSample(p)
-}
-
-func (s rootSampler) Description() string {
-	return "NoBackgroundRoots{" + s.next.Description() + "}"
 }

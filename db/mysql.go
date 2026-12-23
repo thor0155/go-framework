@@ -6,12 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/XSAM/otelsql"
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/config"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/tracing"
-	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -27,11 +25,12 @@ type MysqlDB interface {
 }
 
 type mysqlDB struct {
-	logger *zap.Logger
-	client *gorm.DB
-	conn   *sql.DB
-	cfg    *MySQLConfig
-	name   string
+	logger  *zap.Logger
+	client  *gorm.DB
+	conn    *sql.DB
+	cfg     *MySQLConfig
+	tracing tracing.MySQLBinder
+	name    string
 }
 
 func (s *mysqlDB) Active() bool {
@@ -64,7 +63,7 @@ func (s *mysqlDB) Init() (err error) {
 	s.logger.Sugar().Debugf("dsn: %s", strings.Replace(dsn, ":"+password+"@", ":***@", 1))
 
 	// refer https://github.com/go-sql-driver/mysql#dsn-data-source-name for details
-	sqlDB, err := openSQL(dsn)
+	sqlDB, err := s.tracing.OpenMySQL(dsn)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -111,30 +110,19 @@ func (s *mysqlDB) Name() string {
 	return s.name
 }
 
-// new mysql db
-func NewMysqlDB(cfg *MySQLConfig, logger *zap.Logger) MysqlDB {
+// NewMysqlDB opens the database of cfg in Init, through tr (package
+// tracing): traced when tracing is active, the plain driver otherwise. nil
+// means tracing.Disabled.
+func NewMysqlDB(cfg *MySQLConfig, tr tracing.MySQLBinder, logger *zap.Logger) MysqlDB {
+	if tr == nil {
+		tr = tracing.Disabled()
+	}
 	name := "mysql"
 	svc := &mysqlDB{
-		cfg:    cfg,
-		name:   name,
-		logger: logger.Named(name),
+		cfg:     cfg,
+		tracing: tr,
+		name:    name,
+		logger:  logger.Named(name),
 	}
 	return svc
-}
-
-// openSQL opens the database, traced when the process traces (package
-// tracing, initialized before the databases): each statement, transaction
-// begin, commit and rollback is then a client span in the trace of the
-// context it runs in (gorm's WithContext), the SQL recorded with ? for the
-// values, never the values. Opening connections, preparing statements and
-// reading rows get none. Untraced, it is the plain driver, with no cost.
-func openSQL(dsn string) (*sql.DB, error) {
-	if !tracing.Enabled() {
-		return sql.Open("mysql", dsn)
-	}
-	return otelsql.Open("mysql", dsn,
-		otelsql.WithAttributes(semconv.DBSystemNameMySQL),
-		otelsql.WithSpanOptions(otelsql.SpanOptions{
-			OmitConnResetSession: true, OmitConnPrepare: true, OmitRows: true, OmitConnectorConnect: true,
-		}))
 }

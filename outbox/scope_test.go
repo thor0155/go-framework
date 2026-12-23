@@ -30,8 +30,8 @@ func TestScopeRefusesOtherTopics(t *testing.T) {
 
 func TestScopePanicsWithoutTopicsOrOnAScope(t *testing.T) {
 	for name, f := range map[string]func(){
-		"no topics":      func() { NewStore("").Scope() },
-		"scope of scope": func() { NewStore("").Scope("a").Scope("a") },
+		"no topics":      func() { NewStore("", nil).Scope() },
+		"scope of scope": func() { NewStore("", nil).Scope("a").Scope("a") },
 	} {
 		t.Run(name, func(t *testing.T) { assert.Panics(t, f) })
 	}

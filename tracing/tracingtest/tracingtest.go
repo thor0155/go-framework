@@ -3,7 +3,7 @@
 package tracingtest
 
 import (
-	"sync"
+	"context"
 	"testing"
 
 	"github.com/thor0155/go-framework/tracing"
@@ -11,39 +11,29 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-var (
-	once     sync.Once
-	recorder *tracetest.SpanRecorder
-)
-
-// Recorder installs, once per test binary, a global tracer provider that
-// records every span the production sampler (tracing.Sampler(1)) keeps, as
-// tracing's Init does with its exporter, and turns tracing.Enabled on; it
-// returns the recorder. Once only: the tracers packages took before keep the
-// first provider set.
-func Recorder() *tracetest.SpanRecorder {
-	once.Do(func() {
-		recorder = tracetest.NewSpanRecorder()
-		tracing.Install(sdktrace.NewTracerProvider(
-			sdktrace.WithSpanProcessor(recorder),
-			sdktrace.WithSampler(tracing.Sampler(1)),
-		))
-	})
-	tracing.SetEnabled(true)
-	return recorder
+// Recorder is an active Tracing that records, in memory, every span the
+// production sampler (tracing.Sampler(1)) keeps. Give it to the component
+// under test in place of the process's Tracing.
+type Recorder struct {
+	*tracing.Tracing
+	spans *tracetest.SpanRecorder
 }
 
-// Disabled turns tracing.Enabled off for t, as in a process whose tracing is
-// inactive, and back on when t ends. Not for parallel tests.
-func Disabled(t testing.TB) {
-	tracing.SetEnabled(false)
-	t.Cleanup(func() { tracing.SetEnabled(true) })
+// New is a Recorder of its own for t, shut down when t ends.
+func New(t testing.TB) *Recorder {
+	spans := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans), sdktrace.WithSampler(tracing.Sampler(1)))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	return &Recorder{Tracing: tracing.FromProvider(tp), spans: spans}
 }
 
-// Ended returns the ended spans named name, oldest first.
-func Ended(name string) []sdktrace.ReadOnlySpan {
+// Ended returns the ended spans, oldest first.
+func (r *Recorder) Ended() []sdktrace.ReadOnlySpan { return r.spans.Ended() }
+
+// Named returns the ended spans named name, oldest first.
+func (r *Recorder) Named(name string) []sdktrace.ReadOnlySpan {
 	var out []sdktrace.ReadOnlySpan
-	for _, s := range Recorder().Ended() {
+	for _, s := range r.spans.Ended() {
 		if s.Name() == name {
 			out = append(out, s)
 		}

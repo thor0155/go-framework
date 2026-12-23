@@ -45,7 +45,7 @@ func TestClientDelivery(t *testing.T) {
 	hub := NewClusterHub(cfg, b, p, zap.NewNop())
 	require.NoError(t, hub.Init())
 	tr := newFakeTransport()
-	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, zap.NewNop())
+	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, nil, zap.NewNop())
 	go srv.Start()
 	nd := &node{hub: hub, server: srv, tr: tr}
 	t.Cleanup(func() { closeNode(nd) })

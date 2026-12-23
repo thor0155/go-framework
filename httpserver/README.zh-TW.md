@@ -92,14 +92,14 @@ server 本身的逾時：讀取請求 10 秒、寫出回應 30 秒、閒置的 k
 |---|---|
 | `ProvideSet` | wire set：設定、`NewGinRouter`、`ConvGinEngineToHandler`、`New` |
 | `RouterRegistry`、`RouterRegistries` | 應用程式提供：它的路由 |
-| `NewGinRouter(log, cfg, registries, metrics)` | 帶有上述 middleware 的 gin engine |
+| `NewGinRouter(log, cfg, registries, metrics, tracing)` | 帶有上述 middleware 的 gin engine |
 | `New(cfg, handler, log)` | 包住任何 `http.Handler` 的 server |
 | `HttpServerConfig`、`CORS` | 上面的設定 |
 
 測試時直接建立 engine，用 `httptest` 處理請求，不需要 port：
 
 ```go
-r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil)
+r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil, nil)
 w := httptest.NewRecorder()
 r.ServeHTTP(w, httptest.NewRequest("GET", "/api/hello/v1/hello", nil))
 ```

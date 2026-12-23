@@ -18,6 +18,7 @@ import (
 	"github.com/thor0155/go-framework/realtime/transport"
 	"github.com/thor0155/go-framework/realtime/transport/websocket"
 	"github.com/thor0155/go-framework/realtime/transport/webtransport"
+	"github.com/thor0155/go-framework/tracing"
 	"go.uber.org/zap"
 )
 
@@ -88,8 +89,9 @@ type Connections struct {
 }
 
 // ProvideConnections picks the connection for each store. Only the override
-// blocks of the selected drivers are considered.
-func ProvideConnections(cfg *Config, redisDB db.RedisDB, natsMQ mq.NatsMQ, logger *zap.Logger) *Connections {
+// blocks of the selected drivers are considered; a dedicated Redis is bound
+// to tr (package tracing), as the shared one is.
+func ProvideConnections(cfg *Config, redisDB db.RedisDB, natsMQ mq.NatsMQ, tr tracing.RedisBinder, logger *zap.Logger) *Connections {
 	c := &Connections{brokerNats: natsMQ, brokerRedis: redisDB, presenceRedis: redisDB}
 	switch cfg.Broker.Driver {
 	case DriverNats:
@@ -101,14 +103,14 @@ func ProvideConnections(cfg *Config, redisDB db.RedisDB, natsMQ mq.NatsMQ, logge
 	case DriverRedis:
 		if o := cfg.Broker.Redis; o.Active {
 			const name = "realtime-broker-redis"
-			c.brokerRedis = &namedRedis{db.NewRedisDB(&o, logger.Named(name)), name}
+			c.brokerRedis = &namedRedis{db.NewRedisDB(&o, tr, logger.Named(name)), name}
 			c.dedicated = append(c.dedicated, c.brokerRedis)
 		}
 	}
 	if cfg.Presence.Driver == DriverRedis {
 		if o := cfg.Presence.Redis; o.Active {
 			const name = "realtime-presence-redis"
-			c.presenceRedis = &namedRedis{db.NewRedisDB(&o, logger.Named(name)), name}
+			c.presenceRedis = &namedRedis{db.NewRedisDB(&o, tr, logger.Named(name)), name}
 			c.dedicated = append(c.dedicated, c.presenceRedis)
 		}
 	}

@@ -20,9 +20,9 @@ const (
 )
 
 func TestRequestContinuesTheCallersTrace(t *testing.T) {
-	tracingtest.Recorder()
+	rec := tracingtest.New(t)
 	core, logs := observer.New(zap.InfoLevel)
-	r := NewGinRouter(zap.New(core), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil)
+	r := NewGinRouter(zap.New(core), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil, rec)
 
 	req := httptest.NewRequest(http.MethodGet, "/members/7", nil)
 	req.Header.Set("traceparent", "00-"+callerTrace+"-"+callerSpan+"-01")
@@ -30,7 +30,7 @@ func TestRequestContinuesTheCallersTrace(t *testing.T) {
 	r.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	spans := tracingtest.Ended("GET /members/:id")
+	spans := rec.Named("GET /members/:id")
 	require.NotEmpty(t, spans, "named after the route")
 	s := spans[len(spans)-1]
 	assert.Equal(t, trace.SpanKindServer, s.SpanKind())
@@ -43,9 +43,9 @@ func TestRequestContinuesTheCallersTrace(t *testing.T) {
 }
 
 func TestProbesAndScrapesGetNoSpan(t *testing.T) {
-	rec := tracingtest.Recorder()
+	rec := tracingtest.New(t)
 	before := len(rec.Ended())
-	r := NewGinRouter(zap.NewNop(), &HttpServerConfig{}, nil, nil)
+	r := NewGinRouter(zap.NewNop(), &HttpServerConfig{}, nil, nil, rec)
 	for _, p := range healthPaths {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
@@ -54,13 +54,11 @@ func TestProbesAndScrapesGetNoSpan(t *testing.T) {
 	assert.Len(t, rec.Ended(), before)
 }
 
-// With tracing off, a request gets no span and its log line no trace id.
-func TestRequestUntracedWhenTracingIsOff(t *testing.T) {
-	rec := tracingtest.Recorder()
-	tracingtest.Disabled(t)
-	before := len(rec.Ended())
+// Inactive, a request gets no span and its log line no trace id.
+func TestRequestUntracedWhenInactive(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
-	r := NewGinRouter(zap.New(core), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil)
+	r := NewGinRouter(zap.New(core), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil,
+		tracing.Disabled())
 
 	req := httptest.NewRequest(http.MethodGet, "/members/7", nil)
 	req.Header.Set("traceparent", "00-"+callerTrace+"-"+callerSpan+"-01")
@@ -68,6 +66,5 @@ func TestRequestUntracedWhenTracingIsOff(t *testing.T) {
 	r.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	assert.Len(t, rec.Ended(), before)
 	assert.Empty(t, logs.FilterField(zap.String(tracing.TraceIDKey, callerTrace)).All())
 }

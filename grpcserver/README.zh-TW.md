@@ -107,7 +107,7 @@ func (h *Wallets) Debit(ctx context.Context, req *walletv1.DebitRequest) (*walle
 
 ```go
 srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{h},
-	grpcserver.Interceptors{}, nil, zaptest.NewLogger(t))
+	grpcserver.Interceptors{}, nil, nil, zaptest.NewLogger(t))
 lis := bufconn.Listen(1 << 20)
 go func() { _ = srv.Server().Serve(lis) }()
 t.Cleanup(srv.Server().Stop)

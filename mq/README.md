@@ -70,24 +70,30 @@ The services publish and subscribe only. They never create or change a JetStream
 
 ## Traces across messages
 
-A message carries the trace of whoever published it in its header (W3C `traceparent`), so the consumer's span joins that trace ([tracing](../tracing/README.md#messages-across-nats)):
+A message carries the trace of whoever published it in its header (W3C `traceparent`), so the consumer's span joins that trace. tracing's `Messaging` starts the spans for every broker ([tracing](../tracing/README.md#messages)); this package gives it NATS's adapters: `HeaderCarrier`, a NATS header as a carrier, and `PublishMessage` and `ConsumeMessage`, which describe a message.
 
 ```go
+// c.tracing is a tracing.Messaging, from wire
 func (c *Consumer) handle(msg jetstream.Msg) {
-	ctx, span := mq.StartConsume(c.ctx, msg) // "process <subject>", a child of the publish
+	ctx, span := c.tracing.StartConsume(c.ctx, mq.ConsumeMessage(msg)) // "process <subject>", a child of the publish
 	defer span.End()
 	...
 }
+
+nm := nats.NewMsg(subject)
+ctx, span := c.tracing.StartPublish(ctx, mq.PublishMessage(subject, nm.Header)) // writes the trace into the header
+_, err := js.PublishMsg(ctx, nm)
+tracing.End(span, err)
 ```
 
-`outbox.JetStreamHandler` publishes this way. To publish yourself, start the producer span with `StartPublish` and write its context into the message with `InjectTrace`; `ExtractTrace` reads it from any header.
+`outbox.JetStreamHandler` publishes this way.
 
 ## API
 
 | Name | Use |
 |---|---|
 | `ProvideSet`, `Objects` | Wire set, and the component for the lifecycle |
-| `StartConsume`, `StartPublish`, `InjectTrace`, `ExtractTrace` | The trace across a message, above |
+| `HeaderCarrier`, `PublishMessage`, `ConsumeMessage` | The trace across a message, above |
 | `NatsMQ` | `Conn()` the `*nats.Conn`; `JetStream()` its JetStream context (both nil before `Init` or when inactive) |
 | `NatsConfig`, `NewNatsConfig` | The configuration above |
 | `Phase` | The component's lifecycle phase (1) |

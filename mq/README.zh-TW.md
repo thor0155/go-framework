@@ -70,24 +70,30 @@ components:
 
 ## 跨訊息的 trace
 
-訊息在 header 帶著發布者的 trace（W3C `traceparent`），讓消費端的 span 加入同一條 trace（[tracing](../tracing/README.zh-TW.md#跨-nats-的訊息)）：
+訊息在 header 帶著發布者的 trace（W3C `traceparent`），讓消費端的 span 加入同一條 trace。tracing 的 `Messaging` 為每種 broker 開啟 span（[tracing](../tracing/README.zh-TW.md#訊息)）；本套件提供 NATS 的轉接：`HeaderCarrier` 把 NATS header 當作 carrier，`PublishMessage` 與 `ConsumeMessage` 描述一則訊息。
 
 ```go
+// c.tracing 是 wire 注入的 tracing.Messaging
 func (c *Consumer) handle(msg jetstream.Msg) {
-	ctx, span := mq.StartConsume(c.ctx, msg) // "process <subject>"，發布端的子 span
+	ctx, span := c.tracing.StartConsume(c.ctx, mq.ConsumeMessage(msg)) // "process <subject>"，發布端的子 span
 	defer span.End()
 	...
 }
+
+nm := nats.NewMsg(subject)
+ctx, span := c.tracing.StartPublish(ctx, mq.PublishMessage(subject, nm.Header)) // 把 trace 寫進 header
+_, err := js.PublishMsg(ctx, nm)
+tracing.End(span, err)
 ```
 
-`outbox.JetStreamHandler` 就是這樣發布的。自己發布時，用 `StartPublish` 開始 producer span，再用 `InjectTrace` 把它的 context 寫進訊息；`ExtractTrace` 可從任何 header 讀出。
+`outbox.JetStreamHandler` 就是這樣發布的。
 
 ## API
 
 | 名稱 | 用途 |
 |---|---|
 | `ProvideSet`、`Objects` | wire set，以及交給生命週期的 component |
-| `StartConsume`、`StartPublish`、`InjectTrace`、`ExtractTrace` | 上面所說跨訊息的 trace |
+| `HeaderCarrier`、`PublishMessage`、`ConsumeMessage` | 上面所說跨訊息的 trace |
 | `NatsMQ` | `Conn()` 是 `*nats.Conn`；`JetStream()` 是它的 JetStream context（`Init` 之前或未啟用時都是 nil） |
 | `NatsConfig`、`NewNatsConfig` | 上面的設定 |
 | `Phase` | component 所在的生命週期階段（1） |

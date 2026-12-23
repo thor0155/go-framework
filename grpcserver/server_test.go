@@ -72,7 +72,7 @@ func startWith(t *testing.T, m *metrics.Registry) (*grpcserver.GrpcServer, func(
 		grpcserver.Interceptors{
 			Unary:  []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor(token)},
 			Stream: []grpc.StreamServerInterceptor{grpcx.InternalTokenStreamServerInterceptor(token)},
-		}, m, zaptest.NewLogger(t))
+		}, m, nil, zaptest.NewLogger(t))
 	require.NoError(t, err)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Server().Serve(lis) }()
@@ -178,7 +178,7 @@ func TestInternalToken(t *testing.T) {
 func TestEmptyTokenRejectsEveryCall(t *testing.T) {
 	srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{registry{}},
 		grpcserver.Interceptors{Unary: []grpc.UnaryServerInterceptor{grpcx.InternalTokenUnaryServerInterceptor("")}},
-		nil, zaptest.NewLogger(t))
+		nil, nil, zaptest.NewLogger(t))
 	require.NoError(t, err)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Server().Serve(lis) }()

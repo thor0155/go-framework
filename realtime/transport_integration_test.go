@@ -41,7 +41,7 @@ func startServer(t *testing.T, tr transport.Transport) *ClusterHub {
 	cfg := testConfig()
 	hub := NewClusterHub(cfg, localbroker.New(), localpresence.New(), zap.NewNop())
 	require.NoError(t, hub.Init())
-	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, zap.NewNop())
+	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, nil, zap.NewNop())
 	go srv.Start()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

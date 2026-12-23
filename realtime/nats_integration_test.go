@@ -39,7 +39,7 @@ func newNatsNode(t *testing.T, natsURL, redisAddr string) (*node, mq.NatsMQ) {
 	require.NoError(t, hub.Init())
 
 	tr := newFakeTransport()
-	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, zap.NewNop())
+	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, nil, zap.NewNop())
 	go srv.Start()
 	return &node{hub: hub, server: srv, tr: tr}, natsMQ
 }

@@ -92,14 +92,14 @@ These share the port of the public API. Behind a gateway, route only the API's p
 |---|---|
 | `ProvideSet` | Wire set: config, `NewGinRouter`, `ConvGinEngineToHandler`, `New` |
 | `RouterRegistry`, `RouterRegistries` | What the application provides: its routes |
-| `NewGinRouter(log, cfg, registries, metrics)` | The gin engine with the middleware above |
+| `NewGinRouter(log, cfg, registries, metrics, tracing)` | The gin engine with the middleware above |
 | `New(cfg, handler, log)` | The server around any `http.Handler` |
 | `HttpServerConfig`, `CORS` | The configuration above |
 
 In tests, build the engine and serve it with `httptest`, with no port:
 
 ```go
-r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil)
+r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil, nil)
 w := httptest.NewRecorder()
 r.ServeHTTP(w, httptest.NewRequest("GET", "/api/hello/v1/hello", nil))
 ```

@@ -4,7 +4,7 @@
 
 `tracing` 把服務的 span 送到 OpenTelemetry（OTLP）的接收端，例如 Grafana Tempo。span 是處理一件事的其中一步，例如一個請求、一次呼叫、一條 SQL 或一次發佈，記錄它的開始時間、耗時與結果。同一個請求在各服務留下的 span 共用一個 trace id，合起來就是它的 trace。
 
-span 由框架的 server 與 client 產生：使用它們的服務只要加入 `tracing.ProvideSet` 與設定即可。它們記錄到 OpenTelemetry 的全域物件，由本套件設定。tracing 預設關閉：此時框架完全不裝 OpenTelemetry 的 instrumentation，服務既不記錄 span，也不傳遞 trace context（[預設關閉](#預設關閉)）。
+span 由框架的 server、client 與 store 產生。各元件透過 wire 取得自己需要的 `tracing` 小介面（`tracing.MySQLBinder`、`tracing.Messaging` 等），全部由同一個 `*tracing.Tracing` 實作；不經過 OpenTelemetry 的全域物件。使用它們的服務只要加入 `tracing.ProvideSet` 與設定即可。tracing 預設關閉：此時每個介面都直接跳過，服務既不記錄 span，也不傳遞 trace context（[預設關閉](#預設關閉)）。
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
         PS["grpcserver / httpserver<br/>server span"] --> PDB["MySQL<br/>client span"]
     end
     subgraph admin["admin"]
-        AC["mq.StartConsume<br/>process &lt;topic&gt;"]
+        AC["StartConsume<br/>process &lt;topic&gt;"]
     end
     GC -->|"traceparent<br/>（gRPC metadata、HTTP header）"| PS
     GP -->|"traceparent<br/>（NATS header）"| AC
@@ -31,26 +31,53 @@ flowchart LR
 
 ```go
 wire.Build(
-	tracing.ProvideSet, // *tracing.Tracing、tracing.Objects
+	tracing.ProvideSet, // *tracing.Tracing、綁定到它的各介面、tracing.Objects
 	...
 )
 
 func provideObjects(..., tr tracing.Objects) obj.Objects { ... append(results, tr...) ... }
 ```
 
-啟用時，`Init`（phase 2，在資料庫與 queue 之前）設定 tracer provider 與 propagator（W3C Trace Context 與 Baggage），並開啟 tracing（`tracing.Enabled`）；`Close`（在它們之後）把還在緩衝區的 span 送出。
+`tracing.New` 建立 tracer provider 與它的 OTLP exporter（第一次送出時才連線），所以 wire 接著建立的 server 與 client 一開始就會追蹤。`Close`（phase 2，在資料庫與 queue 之後）把還在緩衝區的 span 送出。
+
+### 介面
+
+各元件只依賴自己需要的最小介面；`*tracing.Tracing` 全部實作，`tracing.ProvideSet` 把每個介面綁定到它。
+
+| 介面 | 方法 | 使用者 |
+|---|---|---|
+| `Tracers` | `Tracer(name)` | `realtime.NewServer`、應用程式自己的 span |
+| `Propagator` | `Inject(ctx, carrier)`、`Extract(ctx, carrier)` | `outbox.NewStore`、`outbox.JetStreamHandler` |
+| `Messaging` | `StartPublish(ctx, Message)`、`StartConsume(ctx, Message)` | `outbox.JetStreamHandler`、消費端 |
+| `MySQLBinder` | `OpenMySQL(dsn)` | `db.NewMysqlDB` |
+| `RedisBinder` | `BindRedis(client)` | `db.NewRedisDB`、realtime 的專用 Redis |
+| `HTTPServerBinder` | `GinMiddleware(skip)` | `httpserver.NewGinRouter` |
+| `HTTPClientBinder` | `HTTPTransport(base)` | `httpx.WithTracing` |
+| `GRPCServerBinder` | `GRPCServerOption(skip)` | `grpcserver.New` |
+| `GRPCClientBinder` | `GRPCDialOption()` | 應用程式傳給 `grpcx.Dial` 的 option |
+| `Provider` | 以上全部 | |
+
+應用程式自己建立的 client，以 option 帶入：
+
+```go
+cc, err := grpcx.Dial("platform", target, timeout, tr.GRPCDialOption()) // tr tracing.GRPCClientBinder
+c := httpx.NewClient(baseURL, timeout, httpx.WithTracing(tr))           // tr tracing.HTTPClientBinder
+```
+
+建構函式收到 nil 時使用 `tracing.Disabled()`，所以不看 span 的測試直接傳 nil 即可。
 
 ### 預設關閉
 
-未啟用時，生命週期不會初始化這個元件，`tracing.Enabled()` 一直是 false，框架完全略過 OpenTelemetry：
+未啟用時，生命週期不會初始化這個元件，每個介面都直接跳過：
 
 | 位置 | 關閉時 |
 |---|---|
-| `db` | MySQL 用原本的 driver 開啟，不經過 otelsql；Redis 不掛 redisotel 的 hook |
-| `httpserver`、`httpx`、`grpcserver`、`grpcx` | OpenTelemetry 的 middleware、transport 與 stats handler 雖然裝著，但直接跳過，每個請求或呼叫只多一次 atomic 讀取：server 與 client 在生命週期初始化 tracing 之前就建立了，所以改成每次呼叫時判斷 |
-| `realtime`、`mq`、`outbox` | 不產生 span；不從 header 與 outbox 資料列讀取或寫入 trace context |
+| `db` | `OpenMySQL` 用原本的 driver 開啟，不經過 otelsql；`BindRedis` 不掛任何 hook |
+| `httpserver`、`grpcserver` | 沒有 middleware（`GinMiddleware` 回傳空的），server option 是空的 |
+| `httpx`、`grpcx` | transport 維持原樣，dial option 是空的 |
+| `realtime`、`outbox`、消費端 | noop tracer 與 span；不從 header 與 outbox 資料列讀取或寫入任何東西 |
 
-所以沒有接收端的服務不必為 tracing 付出成本；要開啟只需改設定（`active: true`），不用重新編譯。完全沒有建立這個元件的服務，等同未啟用。
+所以沒有接收端的服務不必為 tracing 付出成本；要開啟只需改設定（`active: true`），不用重新編譯。
 
 ## 設定
 
@@ -90,13 +117,13 @@ span 以 OTLP（OpenTelemetry 的標準協定）送出，每種接收端收的�
 |---|---|---|---|
 | `httpserver` | 每個請求，延續呼叫端的 `traceparent` header；probe 與 `/metrics` 除外 | 路由：`GET /api/game/v1/games/:code` | server |
 | `grpcserver` | 每次呼叫，延續呼叫端的 trace；health service 除外 | `platform.v1.WalletService/Debit` | server |
-| `grpcx.Dial` | 每次呼叫；在 metadata 帶上 trace | 同上 | client |
-| `httpx.Client` | 每次呼叫；送出 `traceparent` header | `POST /api/platform/v1/...` | client |
+| `grpcx.Dial` 帶 `GRPCDialOption` | 每次呼叫；在 metadata 帶上 trace | 同上 | client |
+| `httpx.Client` 帶 `WithTracing` | 每次呼叫；送出 `traceparent` header | `POST /api/platform/v1/...` | client |
 | `realtime` | 以 `Router.Trace` 指名的訊息類型，每則訊息一個 | `realtime SpinRequest` | server |
 | `db`（MySQL） | 每條 SQL、交易的開始、commit 與 rollback，使用 gorm `WithContext` 的 context | `sql.stmt.exec`、`sql.stmt.query`（gorm 會 prepare 語句）、`sql.conn.begin_tx`、`sql.tx.commit` 等 | client |
 | `db`（Redis） | 每個指令與 pipeline | `get`、`set`、`pipeline …` | client |
 | `outbox.JetStreamHandler` | 在 trace 中寫入的訊息，每次發佈一個 | `send <topic>` | producer |
-| `mq.StartConsume` | 處理一則 JetStream 訊息，是發佈端 span 的子 span | `process <subject>` | consumer |
+| `StartConsume` | 處理一則訊息，是發佈端 span 的子 span | `process <subject>` | consumer |
 
 span 不記錄任何值：
 - MySQL 的 span 只保留帶 `?` 的 SQL，不記參數。
@@ -127,32 +154,45 @@ log.Warn("debit refused", append(tracing.LogFields(ctx), zap.String("user", id))
 
 在 Grafana 中，Loki 的 derived field 會把 `trace_id` 變成連到 trace 的連結，Tempo 的「這個 span 的 log」則用它查詢 Loki。
 
-## 跨 NATS 的訊息
+## 訊息
 
-outbox 在業務交易中寫入訊息，由 worker 稍後在請求之外發佈。trace 跟著資料列一起走：
-- `outbox.Store.Add` 把交易 context（`db.WithContext(ctx).Transaction(...)`）的 trace context 存進資料列的 `headers` 欄位。這個欄位屬於 schema 版本 2，由 `outbox.AddHeaders` 加上；沒有這個欄位的資料表照常運作，只是沒有 trace。
-- `outbox.JetStreamHandler` 在該 trace 的 producer span 中發佈訊息，並把 context 放進 NATS header（`traceparent`）。
-- 消費端用 `mq.StartConsume(ctx, msg)` 開始自己的 span（發佈端的子 span），並在它的 context 中處理訊息：
+`Messaging` 開啟訊息的 span，不分 broker。一則訊息以 `tracing.Message` 描述：系統（`nats`、`kafka`）、目的地（subject、topic）、當作 carrier 的 header，以及消費時的 consumer group。由各 broker 的套件建立，所以 span 的名稱、種類與 attribute（`messaging.system.name`、`messaging.destination.name`、`messaging.operation.type`、`messaging.consumer.group.name`）在每種 broker 都一樣，用同一個 TraceQL 就查得到。
 
 ```go
+// 發佈：StartPublish 會把 trace 寫進 header
+nm := nats.NewMsg(subject)
+ctx, span := tr.StartPublish(ctx, mq.PublishMessage(subject, nm.Header))
+_, err := js.PublishMsg(ctx, nm)
+tracing.End(span, err) // 記下 err 並把 span 標成失敗
+
+// 消費：StartConsume 延續 header 帶來的 trace
 func (c *Consumer) handle(msg jetstream.Msg) {
-	ctx, span := mq.StartConsume(c.ctx, msg)
+	ctx, span := c.tracing.StartConsume(c.ctx, mq.ConsumeMessage(msg))
 	defer span.End()
 	...
 }
 ```
 
-其他 NATS 訊息可以用 `mq.InjectTrace` 與 `mq.ExtractTrace` 在 header 中傳遞 context。
+其他 broker（例如 Kafka）只需要兩個轉接：包住它 header 的 `propagation.TextMapCarrier`，以及建立 `tracing.Message` 的函式；`mq.HeaderCarrier` 就是 NATS 的。其他 carrier 可以直接用 `Inject` 與 `Extract` 傳遞 trace。
+
+### 經過 outbox
+
+outbox 在業務交易中寫入訊息，由 worker 稍後在請求之外發佈。trace 跟著資料列一起走：
+- `outbox.Store.Add` 把交易 context（`db.WithContext(ctx).Transaction(...)`）的 trace context 存進資料列的 `headers` 欄位。這個欄位屬於 schema 版本 2，由 `outbox.AddHeaders` 加上；沒有這個欄位的資料表照常運作，只是沒有 trace。
+- `outbox.JetStreamHandler` 把它取出（`Message.TraceCarrier`），在該 trace 的 producer span 中發佈訊息，並把 context 放進 NATS header（`traceparent`）。
+- 消費端的 `StartConsume` 延續它。
 
 ## 測試
 
-`tracingtest.Recorder()` 在每個測試執行檔中只裝一次 tracer provider，記錄正式環境的 sampler 會保留的 span，開啟 tracing，並回傳 recorder；`tracingtest.Ended(name)` 回傳指定名稱、已結束的 span。只設定一次的原因：各套件的 tracer 會一直使用第一次設定的 provider。`tracingtest.Disabled(t)` 在單一測試中關閉 tracing，用來檢查未追蹤的路徑。
+`tracingtest.New(t)` 回傳這個測試專屬的 `*tracingtest.Recorder`：一個啟用中的 `*tracing.Tracing`，在記憶體中記錄正式環境的 sampler 會保留的 span。把它交給受測元件；`Ended()` 與 `Named(name)` 回傳已結束的 span。測試之間不共用任何東西；要測未追蹤的路徑，就傳 `tracing.Disabled()`（或 nil）。
 
 ```go
-func TestCallCarriesTheTrace(t *testing.T) {
-	tracingtest.Recorder()
+func TestClientCarriesTheTrace(t *testing.T) {
+	rec := tracingtest.New(t)
+	c := httpx.NewClient(srv.URL, time.Second, httpx.WithTracing(rec))
+	ctx, req := rec.Tracer("test").Start(context.Background(), "request")
 	...
-	spans := tracingtest.Ended("POST /internal/v1/debit")
+	spans := rec.Named("POST /internal/v1/debit")
 }
 ```
 
@@ -160,17 +200,17 @@ func TestCallCarriesTheTrace(t *testing.T) {
 
 | 名稱 | 用途 |
 |---|---|
-| `ProvideSet` | wire：`ProvideConfig`、`New`、`ProvideObjects` |
+| `ProvideSet` | wire：`ProvideConfig`、`New`、綁定到 `*Tracing` 的各介面、`ProvideObjects` |
 | `Config`、`ProvideConfig` | `components.tracing` 的設定 |
-| `New(cfg, logger)` | lifecycle 元件 |
-| `Tracing.Init`、`Tracing.Close` | 裝上會匯出的 tracer provider；送出最後的 span |
-| `Enabled()` | 這個程序是否啟用 tracing；框架的 instrumentation 依它判斷 |
-| `Install(tp)`、`SetEnabled(on)` | 裝上 tracer provider 與 propagator 並開啟 tracing（`Init` 做的事）；開啟或關閉 |
-| `StatsHandler(h)` | gRPC stats handler，只在 `Enabled` 時交給 h |
-| `Sampler(ratio)` | `Init` 使用的 sampler |
+| `New(cfg, logger)` | 依 cfg 建立的 `*Tracing`，也是 lifecycle 元件 |
+| `Tracing.Active`、`Tracing.Close` | 是否記錄並送出；送出最後的 span |
+| `Disabled()`、`FromProvider(tp)` | 未啟用的 `*Tracing`；用自己的 provider 建立啟用中的 `*Tracing`（測試用） |
+| `Tracers`、`Propagator`、`Messaging`、`MySQLBinder`、`RedisBinder`、`HTTPServerBinder`、`HTTPClientBinder`、`GRPCServerBinder`、`GRPCClientBinder`、`Provider` | 各介面（[見上方](#介面)） |
+| `Message`、`End(span, err)` | 描述訊息給它的 span 用；結束 span 並記下錯誤 |
+| `Sampler(ratio)` | `New` 使用的 sampler |
 | `LogFields(ctx)`、`TraceID(ctx)` | ctx 中已記錄 span 的 `trace_id` 與 `span_id` |
 | `TraceIDKey`、`SpanIDKey` | `trace_id`、`span_id` |
-| `tracingtest.Recorder`、`tracingtest.Ended`、`tracingtest.Disabled` | 測試中的 span；在單一測試中關閉 tracing |
+| `tracingtest.New`、`Recorder.Ended`、`Recorder.Named` | 測試中的 span |
 
 ## 未涵蓋
 

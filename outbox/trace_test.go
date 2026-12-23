@@ -11,18 +11,24 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/mq"
 	"github.com/thor0155/go-framework/tracing/tracingtest"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
-var testTracer = otel.Tracer("outbox-test")
+// tracedTable is a fresh outbox table, at schema version 2, and a Store on
+// it that traces through a Recorder of t's own.
+func tracedTable(t *testing.T) (*gorm.DB, *Store, *tracingtest.Recorder) {
+	t.Helper()
+	db, s := newTable(t)
+	require.NoError(t, AddHeaders(db, s.Table()))
+	rec := tracingtest.New(t)
+	return db, NewStore(s.Table(), rec), rec
+}
 
 // request starts a server span, as a request handler runs in.
-func request(t *testing.T) (context.Context, trace.Span) {
+func request(t *testing.T, rec *tracingtest.Recorder) (context.Context, trace.Span) {
 	t.Helper()
-	tracingtest.Recorder()
-	ctx, span := testTracer.Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+	ctx, span := rec.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
 	t.Cleanup(func() { span.End() })
 	return ctx, span
 }
@@ -58,25 +64,26 @@ func TestAddHeadersAndDropHeaders(t *testing.T) {
 }
 
 func TestAddKeepsTheTraceOfItsTransaction(t *testing.T) {
-	db, s := newTable(t)
-	require.NoError(t, AddHeaders(db, s.Table()))
-	ctx, span := request(t)
+	db, s, rec := tracedTable(t)
+	ctx, span := request(t, rec)
 	addIn(t, ctx, db, s, "traced")
 	addIn(t, context.Background(), db, s, "untraced")
 
 	list := stored(t, db, s)
 	require.Len(t, list, 2)
 	assert.Contains(t, string(list[0].Headers), "traceparent")
-	got := trace.SpanContextFromContext(list[0].TraceContext(context.Background()))
+	got := trace.SpanContextFromContext(rec.Extract(context.Background(), list[0].TraceCarrier()))
 	assert.Equal(t, span.SpanContext().TraceID(), got.TraceID())
 	assert.Nil(t, list[1].Headers, "no trace, no headers")
-	assert.Equal(t, context.Background(), list[1].TraceContext(context.Background()))
+	assert.Nil(t, list[1].TraceCarrier())
 }
 
 // A table not yet upgraded keeps working: the messages carry no trace.
 func TestAddWithoutTheHeadersColumn(t *testing.T) {
 	db, s := newTable(t)
-	ctx, _ := request(t)
+	rec := tracingtest.New(t)
+	s = NewStore(s.Table(), rec)
+	ctx, _ := request(t, rec)
 	addIn(t, ctx, db, s, "a")
 	addIn(t, ctx, db, s.Scope("b"), "b")
 	list := stored(t, db, s)
@@ -92,18 +99,17 @@ func TestAddWithoutTheHeadersColumn(t *testing.T) {
 
 // The trace of the change goes on with the publish and reaches the consumer.
 func TestJetStreamHandlerCarriesTheTrace(t *testing.T) {
-	db, s := newTable(t)
-	require.NoError(t, AddHeaders(db, s.Table()))
-	ctx, span := request(t)
+	db, s, rec := tracedTable(t)
+	ctx, span := request(t, rec)
 	topic := fmt.Sprintf("trace.t%d", tables.Load())
 	addIn(t, ctx, db, s, topic)
 	m := connect(t, "trace")
 
-	n, err := JetStreamHandler(m, "svc", 0).Handle(context.Background(), stored(t, db, s))
+	n, err := JetStreamHandler(m, rec, "svc", 0).Handle(context.Background(), stored(t, db, s))
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 
-	sends := tracingtest.Ended("send " + topic)
+	sends := rec.Named("send " + topic)
 	require.Len(t, sends, 1)
 	assert.Equal(t, span.SpanContext().TraceID(), sends[0].SpanContext().TraceID())
 	assert.Equal(t, span.SpanContext().SpanID(), sends[0].Parent().SpanID())
@@ -112,21 +118,20 @@ func TestJetStreamHandlerCarriesTheTrace(t *testing.T) {
 	require.NoError(t, err)
 	msg, err := cons.Next(jetstream.FetchMaxWait(5 * time.Second))
 	require.NoError(t, err)
-	cctx, cspan := mq.StartConsume(context.Background(), msg)
+	cctx, cspan := rec.StartConsume(context.Background(), mq.ConsumeMessage(msg))
 	cspan.End()
 	assert.Equal(t, span.SpanContext().TraceID(), trace.SpanContextFromContext(cctx).TraceID())
-	procs := tracingtest.Ended("process " + topic)
+	procs := rec.Named("process " + topic)
 	require.Len(t, procs, 1)
 	assert.Equal(t, sends[0].SpanContext().SpanID(), procs[0].Parent().SpanID(), "the consumer's span is a child of the publish")
 	assert.Equal(t, trace.SpanKindConsumer, procs[0].SpanKind())
 }
 
-// With tracing off, a message is stored without headers, even in a trace.
-func TestAddUntracedWhenTracingIsOff(t *testing.T) {
-	db, s := newTable(t)
+// Inactive, a message is stored without headers, even in a trace.
+func TestAddUntracedWhenInactive(t *testing.T) {
+	db, s := newTable(t) // NewStore(name, nil): tracing.Disabled
 	require.NoError(t, AddHeaders(db, s.Table()))
-	ctx, _ := request(t)
-	tracingtest.Disabled(t)
+	ctx, _ := request(t, tracingtest.New(t))
 	addIn(t, ctx, db, s, "a")
 
 	list := stored(t, db, s)

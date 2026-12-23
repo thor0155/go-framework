@@ -25,7 +25,7 @@ sequenceDiagram
 ## Writing a message
 
 ```go
-store := outbox.NewStore(outbox.DefaultTable)
+store := outbox.NewStore(outbox.DefaultTable, tr) // tr tracing.Propagator
 
 err := db.Transaction(mysql.Session().WithContext(ctx), func(tx *gorm.DB) error {
 	if err := tx.Create(&entry).Error; err != nil {
@@ -42,15 +42,15 @@ The payload is bytes. A topic's producer and consumers agree on its format (JSON
 
 ```go
 worker := outbox.NewWorker(store, outbox.Config{}, mysql.Session,
-	outbox.JetStreamHandler(nats, "platform", 0), log)
+	outbox.JetStreamHandler(nats, tr, "platform", 0), log)
 // add worker to the lifecycle's objects: it is a server
 ```
 
-`JetStreamHandler(nats, prefix, timeout)` publishes each message to the JetStream subject named by its topic, in order. It counts a message handled once the stream has stored it, which means its PubAck arrived within `timeout` (0 means 5 s).
+`JetStreamHandler(nats, tr, prefix, timeout)` publishes each message to the JetStream subject named by its topic, in order. It counts a message handled once the stream has stored it, which means its PubAck arrived within `timeout` (0 means 5 s).
 
 - Each message carries the ID `<prefix>-<id>`. A message published again after a crash (stored, but not yet marked done) is dropped by the stream within its duplicate window. Give each outbox table that publishes to the same stream a prefix of its own.
 - A subject that no stream stores fails, and the message is retried on later runs. Streams are infrastructure: they are created outside the service ([mq](../mq/README.md#streams-are-infrastructure)).
-- A message written in a trace is published in a producer span of that trace, `send <topic>`, whose context goes in the NATS header; the consumer continues it with `mq.StartConsume` ([tracing](../tracing/README.md#messages-across-nats)).
+- A message written in a trace is published in a producer span of that trace, `send <topic>`, started through `tr` (a `tracing.Propagator` and `tracing.Messaging`), whose context goes in the NATS header; the consumer continues it with tracing's `StartConsume` ([tracing](../tracing/README.md#messages)).
 
 A Handler of your own:
 
@@ -79,11 +79,11 @@ mailer := outbox.HandlerFunc(func(ctx context.Context, msgs []*outbox.Message) (
 A service has one outbox table and one `Store`. When some topics need another Handler, give each part a `Scope` of the Store, naming its topics, and build a Worker of its own from it:
 
 ```go
-store := outbox.NewStore(outbox.DefaultTable)
+store := outbox.NewStore(outbox.DefaultTable, tr) // tr tracing.Propagator
 events := store.Scope("wallet.balance", "round.settled")
 mail := store.Scope("mail.send") // Add refuses other topics
 
-eventsWorker := outbox.NewWorker(events, cfg, mysql.Session, outbox.JetStreamHandler(nats, "platform", 0), log)
+eventsWorker := outbox.NewWorker(events, cfg, mysql.Session, outbox.JetStreamHandler(nats, tr, "platform", 0), log)
 mailWorker := outbox.NewWorker(mail, outbox.Config{BatchSize: 10}, mysql.Session, mailer, log)
 ```
 
@@ -135,7 +135,7 @@ CREATE TABLE outbox (
 
 | Name | Use |
 |---|---|
-| `NewStore(table)`, `Store.Add`, `Store.Scope`, `Store.Table`, `Store.Topics` | Write messages; scope them |
+| `NewStore(table, tr)`, `Store.Add`, `Store.Scope`, `Store.Table`, `Store.Topics` | Write messages; scope them |
 | `Store.LockPending`, `Store.MarkDone`, `Store.Purge` | What the Worker does, for a loop of your own |
 | `NewWorker(store, cfg, db, handler, log)`, `Worker` | The lifecycle server that hands messages over |
 | `Worker.ProcessBatch`, `Worker.Drain`, `Worker.Purge` | One step of the Worker, for tests |
@@ -143,4 +143,4 @@ CREATE TABLE outbox (
 | `Message`, `Config` | A row, and the Worker's settings |
 | `CreateTable`, `DropTable`, `DefaultTable` | The table |
 | `AddHeaders`, `DropHeaders` | Schema version 2, and back |
-| `Message.TraceContext(ctx)` | ctx in the trace the message carries, for a Handler of your own |
+| `Message.TraceCarrier()` | The trace the message carries, for a Handler of your own to `Extract` |
