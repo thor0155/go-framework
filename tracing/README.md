@@ -49,8 +49,6 @@ components:
   tracing:
     active: ${TRACING_ACTIVE:false}
     serviceName: game
-    serviceVersion: ${APP_VERSION:}
-    environment: ${TRACING_ENVIRONMENT:}
     endpoint: ${TRACING_ENDPOINT:tempo.monitoring.svc:4317}
     insecure: true
     sampleRatio: ${TRACING_SAMPLE_RATIO:1}
@@ -60,7 +58,7 @@ components:
 |---|---|
 | `active` | Record and send spans |
 | `serviceName` | `service.name` of every span; required when active |
-| `serviceVersion`, `environment` | `service.version`, `deployment.environment.name`; optional |
+| `serviceVersion`, `environment` | `service.version`, `deployment.environment.name`; unset, the build's version and environment name (`config.GetBuildVersion`, `config.GetEnvName`, set with `-ldflags`) |
 | `endpoint` | The OTLP gRPC receiver, `host:port`; required when active. The exporter connects when it first sends: a receiver that is down loses spans, never requests |
 | `insecure` | Without TLS, inside the cluster network |
 | `sampleRatio` | Share of new traces recorded, 0 to 1; 0 or unset means 1 |

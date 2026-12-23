@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/thor0155/go-framework/config"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
@@ -75,10 +76,14 @@ func TestConfigDefaults(t *testing.T) {
 	c.ApplyDefaults()
 	assert.Equal(t, 1.0, c.SampleRatio)
 	assert.NotZero(t, c.ExportTimeout)
+	assert.Equal(t, config.GetBuildVersion(), c.ServiceVersion)
+	assert.Equal(t, string(config.GetEnvName()), c.Environment)
 
-	c = Config{SampleRatio: 0.25}
+	c = Config{SampleRatio: 0.25, ServiceVersion: "v1.2.3", Environment: "prod"}
 	c.ApplyDefaults()
 	assert.Equal(t, 0.25, c.SampleRatio)
+	assert.Equal(t, "v1.2.3", c.ServiceVersion)
+	assert.Equal(t, "prod", c.Environment)
 }
 
 func TestInitNeedsServiceAndEndpoint(t *testing.T) {

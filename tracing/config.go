@@ -17,9 +17,11 @@ type Config struct {
 	// ServiceName is the service.name of every span, e.g. "game". Required
 	// when active.
 	ServiceName string `mapstructure:"serviceName"`
-	// ServiceVersion is the service.version, e.g. the release tag; optional.
+	// ServiceVersion is the service.version, e.g. the release tag; empty
+	// means the build version (config.GetBuildVersion, set with -ldflags).
 	ServiceVersion string `mapstructure:"serviceVersion"`
-	// Environment is the deployment.environment.name, e.g. "local"; optional.
+	// Environment is the deployment.environment.name, e.g. "local"; empty
+	// means the build's environment name (config.GetEnvName).
 	Environment string `mapstructure:"environment"`
 	// Endpoint is the OTLP gRPC receiver, host:port, e.g.
 	// "tempo.monitoring.svc:4317". Required when active.
@@ -41,6 +43,12 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.ExportTimeout <= 0 {
 		c.ExportTimeout = 10 * time.Second
+	}
+	if c.ServiceVersion == "" {
+		c.ServiceVersion = config.GetBuildVersion()
+	}
+	if c.Environment == "" {
+		c.Environment = string(config.GetEnvName())
 	}
 }
 

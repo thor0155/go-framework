@@ -49,8 +49,6 @@ components:
   tracing:
     active: ${TRACING_ACTIVE:false}
     serviceName: game
-    serviceVersion: ${APP_VERSION:}
-    environment: ${TRACING_ENVIRONMENT:}
     endpoint: ${TRACING_ENDPOINT:tempo.monitoring.svc:4317}
     insecure: true
     sampleRatio: ${TRACING_SAMPLE_RATIO:1}
@@ -60,7 +58,7 @@ components:
 |---|---|
 | `active` | 記錄並送出 span |
 | `serviceName` | 每個 span 的 `service.name`；啟用時必填 |
-| `serviceVersion`、`environment` | `service.version`、`deployment.environment.name`；選填 |
+| `serviceVersion`、`environment` | `service.version`、`deployment.environment.name`；未設定時使用 build 的版本與環境名稱（`config.GetBuildVersion`、`config.GetEnvName`，以 `-ldflags` 設定） |
 | `endpoint` | OTLP gRPC 接收端，`host:port`；啟用時必填。exporter 第一次送出時才連線：接收端掛掉只會遺失 span，不會影響請求 |
 | `insecure` | 不使用 TLS，限叢集內網路 |
 | `sampleRatio` | 新 trace 被記錄的比例，0 到 1；0 或未設定等於 1 |
