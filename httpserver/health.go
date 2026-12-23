@@ -15,6 +15,16 @@ var healthPaths = []string{"/healthz", "/readyz", "/livez"}
 // which come every few seconds.
 var quietPaths = append([]string{metrics.Path}, healthPaths...)
 
+// quiet reports whether path is one of quietPaths: they get no span either.
+func quiet(path string) bool {
+	for _, p := range quietPaths {
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
 func registerHealth(rg *gin.RouterGroup) {
 	rg.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	rg.GET("/readyz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ready"}) })

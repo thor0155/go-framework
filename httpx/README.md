@@ -143,7 +143,9 @@ err := platform.Do(ctx, http.MethodPost, "/wallets/debit", DebitRequest{...}, &o
 if r, ok := httpx.AsRefused(err); ok && r.Code == "InsufficientBalance" { ... }
 ```
 
-Options: `WithInternalToken(token)`, `WithHeader(key, value)`, and `WithHTTPClient(h)` for a transport of your own (its `Timeout` replaces the one given to `NewClient`). Answers are read up to a size limit.
+Options: `WithInternalToken(token)`, `WithHeader(key, value)`, `WithHTTPClient(h)` for a transport of your own (its `Timeout` replaces the one given to `NewClient`), and `WithTracing(tr)`. Answers are read up to a size limit.
+
+With `WithTracing(tr)` (a `tracing.HTTPClientBinder`), each call is a client span named `<METHOD> <URL path>`, and sends its context in the `traceparent` header, so the server's span joins the caller's trace ([tracing](../tracing/README.md)). A client given with `WithHTTPClient` is used through a copy that does the same.
 
 ## API
 

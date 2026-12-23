@@ -78,7 +78,10 @@ func WithMetrics(m *metrics.Registry) grpc.DialOption {
 // Dial creates a connection to target (e.g. "dns:///platform:9090") named
 // name in the lifecycle: plaintext, round robin over the target's addresses,
 // each unary call bounded by timeout unless its context has a deadline, and
-// errors turned into *Refused or unknown outcomes. opts come after these, so
+// errors turned into *Refused or unknown outcomes. For a client span per call
+// that carries the caller's trace to the server, pass tracing's
+// GRPCDialOption among opts. opts come
+// after these, so
 // WithInternalToken, WithMetrics and other options add to them. It does not connect
 // until the first call.
 func Dial(name, target string, timeout time.Duration, opts ...grpc.DialOption) (*ClientConn, error) {

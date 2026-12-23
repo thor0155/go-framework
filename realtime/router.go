@@ -32,6 +32,7 @@ type Router struct {
 	routes         map[MessageType][]Handler
 	streams        map[StreamID]*StreamRouter
 	datagrams      map[MessageType][]Handler
+	traced         map[MessageType]string
 }
 
 // HandlerRegistrar registers handlers on a router.
@@ -46,7 +47,27 @@ func NewRouter() *Router {
 		routes:    make(map[MessageType][]Handler),
 		streams:   make(map[StreamID]*StreamRouter),
 		datagrams: make(map[MessageType][]Handler),
+		traced:    make(map[MessageType]string),
 	}
+}
+
+// Trace gives every message of type t that arrives, on a stream or as a
+// datagram, a span named "realtime " + name (package tracing): the handlers
+// get its context, so the calls they make join the trace. Only the types
+// named here are traced: pings and other frequent messages would bury the
+// traces worth looking at. The handshake (OnConnected) is never traced.
+func (r *Router) Trace(t MessageType, name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.traced[t] = "realtime " + name
+}
+
+// spanName is the span name of type t, false when t is not traced.
+func (r *Router) spanName(t MessageType) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	n, ok := r.traced[t]
+	return n, ok
 }
 
 // OnConnected handles the first message on the primary stream (the handshake).

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"strings"
 
+	"github.com/thor0155/go-framework/tracing"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -18,21 +19,21 @@ import (
 func ErrorUnaryServerInterceptor(log *zap.Logger) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		resp, err := handler(ctx, req)
-		return resp, toStatusErrorLogged(log, info.FullMethod, err)
+		return resp, toStatusErrorLogged(ctx, log, info.FullMethod, err)
 	}
 }
 
 // ErrorStreamServerInterceptor is ErrorUnaryServerInterceptor for streams.
 func ErrorStreamServerInterceptor(log *zap.Logger) grpc.StreamServerInterceptor {
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		return toStatusErrorLogged(log, info.FullMethod, handler(srv, ss))
+		return toStatusErrorLogged(ss.Context(), log, info.FullMethod, handler(srv, ss))
 	}
 }
 
-func toStatusErrorLogged(log *zap.Logger, method string, err error) error {
+func toStatusErrorLogged(ctx context.Context, log *zap.Logger, method string, err error) error {
 	st, ok := ToStatusError(err)
 	if !ok {
-		log.Error("internal error", zap.String("grpc.method", method), zap.Error(err))
+		log.Error("internal error", append(tracing.LogFields(ctx), zap.String("grpc.method", method), zap.Error(err))...)
 	}
 	return st
 }

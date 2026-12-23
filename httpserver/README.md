@@ -64,13 +64,14 @@ The server's own timeouts: 10 s to read a request, 30 s to write the response, 1
 | Order | Middleware | What it does |
 |---|---|---|
 | 1 | metrics | Counts, times and sizes the request by route ([metrics](../metrics/README.md)); the probes and `/metrics` are skipped; left out when the Registry is nil |
-| 2 | recovery | A panic becomes a `500`, and the server goes on serving |
-| 3 | security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
-| 4 | request ID | Keeps the request's `X-Request-ID` or makes one, and sends it back |
-| 5 | request log | One line per request (zap): method, path, status, latency, client IP, the request ID and the errors the handler added with `c.Error`; the probes and `/metrics` are not logged |
-| 6 | recovery with log | A panic is logged with its stack |
-| 7 | CORS | Only when `cors.enabled`; `Authorization` is an allowed header |
-| 8 | the routes | The health endpoints, `/metrics`, then the application's |
+| 2 | tracing | A server span named after the route, continuing the caller's `traceparent` header ([tracing](../tracing/README.md), when it is on); the probes and `/metrics` are skipped |
+| 3 | recovery | A panic becomes a `500`, and the server goes on serving |
+| 4 | security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
+| 5 | request ID | Keeps the request's `X-Request-ID` or makes one, and sends it back |
+| 6 | request log | One line per request (zap): method, path, status, latency, client IP, the request ID, the `trace_id` and `span_id` of a recorded trace, and the errors the handler added with `c.Error`; the probes and `/metrics` are not logged |
+| 7 | recovery with log | A panic is logged with its stack |
+| 8 | CORS | Only when `cors.enabled`; `Authorization` is an allowed header |
+| 9 | the routes | The health endpoints, `/metrics`, then the application's |
 
 ## Built-in endpoints
 
@@ -91,14 +92,14 @@ These share the port of the public API. Behind a gateway, route only the API's p
 |---|---|
 | `ProvideSet` | Wire set: config, `NewGinRouter`, `ConvGinEngineToHandler`, `New` |
 | `RouterRegistry`, `RouterRegistries` | What the application provides: its routes |
-| `NewGinRouter(log, cfg, registries, metrics)` | The gin engine with the middleware above |
+| `NewGinRouter(log, cfg, registries, metrics, tracing)` | The gin engine with the middleware above |
 | `New(cfg, handler, log)` | The server around any `http.Handler` |
 | `HttpServerConfig`, `CORS` | The configuration above |
 
 In tests, build the engine and serve it with `httptest`, with no port:
 
 ```go
-r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil)
+r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil, nil)
 w := httptest.NewRecorder()
 r.ServeHTTP(w, httptest.NewRequest("GET", "/api/hello/v1/hello", nil))
 ```

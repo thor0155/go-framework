@@ -9,6 +9,7 @@ import (
 	ginzap "github.com/gin-contrib/zap"
 	"github.com/gin-gonic/gin"
 	"github.com/thor0155/go-framework/metrics"
+	"github.com/thor0155/go-framework/tracing"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -24,10 +25,16 @@ func ConvGinEngineToHandler(g *gin.Engine) http.Handler {
 }
 
 // NewGinRouter builds the engine: trusted proxies, metrics (when m is not
-// nil), recovery, security headers, request IDs, the request log, CORS, the
-// health endpoints, the metrics at metrics.Path (when m is not nil), then
-// the application's routes.
-func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries RouterRegistries, m *metrics.Registry) *gin.Engine {
+// nil), a span per request from tr (package tracing; when tracing is
+// active, and not for the probes and scrapes; nil means tracing.Disabled),
+// recovery, security headers, request IDs, the request log (with the
+// trace_id), CORS, the health endpoints, the metrics at metrics.Path (when m
+// is not nil), then the application's routes.
+func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries RouterRegistries, m *metrics.Registry,
+	tr tracing.HTTPServerBinder) *gin.Engine {
+	if tr == nil {
+		tr = tracing.Disabled()
+	}
 
 	r := gin.New()
 	// Without this gin trusts every proxy and X-Forwarded-For can fake the
@@ -39,6 +46,9 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 		// outermost, so a request a recovery turned into a 500 counts as one
 		r.Use(m.Gin(healthPaths...))
 	}
+	// the span is named after the route ("GET /api/game/v1/games/:code") and
+	// continues the trace of a caller that sent a traceparent header
+	r.Use(tr.GinMiddleware(func(c *gin.Context) bool { return quiet(c.Request.URL.Path) })...)
 	r.Use(gin.Recovery())
 	r.Use(securityHeaders)
 	r.Use(requestid.New())
@@ -56,6 +66,7 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 				}
 				fields = append(fields, zap.Errors("errors", errors))
 			}
+			fields = append(fields, tracing.LogFields(ctx.Request.Context())...)
 			return append(fields, zap.String("request_id", requestid.Get(ctx)))
 		},
 	}))

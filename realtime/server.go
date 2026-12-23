@@ -9,8 +9,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/realtime/transport"
+	"github.com/thor0155/go-framework/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
+
+// instrumentation names the tracer of the spans of the message types
+// Router.Trace names.
+const instrumentation = "github.com/thor0155/go-framework/realtime"
 
 const ServerName = "realtime"
 
@@ -21,6 +29,7 @@ type Server struct {
 	transport transport.Transport
 	hub       *ClusterHub
 	router    *Router
+	tracer    trace.Tracer
 	logger    *zap.Logger
 
 	running atomic.Bool
@@ -30,7 +39,15 @@ type Server struct {
 
 var _ obj.Server = (*Server)(nil)
 
-func NewServer(cfg *Config, t transport.Transport, hub *ClusterHub, registrars HandlerRegistrars, logger *zap.Logger) *Server {
+// NewServer serves the transport's sessions with the handlers registrars
+// register. The message types Router.Trace names get a span each from tr
+// (package tracing): none when tracing is inactive; nil means
+// tracing.Disabled.
+func NewServer(cfg *Config, t transport.Transport, hub *ClusterHub, registrars HandlerRegistrars,
+	tr tracing.Tracers, logger *zap.Logger) *Server {
+	if tr == nil {
+		tr = tracing.Disabled()
+	}
 	router := NewRouter()
 	for _, r := range registrars {
 		r.Register(router)
@@ -40,6 +57,7 @@ func NewServer(cfg *Config, t transport.Transport, hub *ClusterHub, registrars H
 		transport: t,
 		hub:       hub,
 		router:    router,
+		tracer:    tr.Tracer(instrumentation),
 		logger:    logger.Named(ServerName),
 	}
 }
@@ -206,17 +224,36 @@ func (s *Server) dispatchDatagram(sess *session, m transport.Message) error {
 	return s.run(sess, nil, m, chain)
 }
 
-// run executes a chain; st is nil for a datagram.
+// run executes a chain; st is nil for a datagram. A type Router.Trace names
+// runs in a span of its own, recorded when tracing is active.
 func (s *Server) run(sess *session, st *stream, m transport.Message, chain []Handler) error {
-	ctx := newHandlerContext(sess.ctx, s.hub, sess, st, m.Type, m.Payload, chain)
+	base := sess.ctx
+	var span trace.Span
+	if name, ok := s.router.spanName(m.Type); ok {
+		base, span = s.tracer.Start(base, name, trace.WithSpanKind(trace.SpanKindServer))
+		defer span.End()
+		if span.IsRecording() { // inactive: a no-op span, no attributes to build
+			span.SetAttributes(
+				attribute.String("realtime.transport", sess.transport),
+				attribute.String("realtime.session", sess.id),
+				attribute.Int("realtime.message.type", int(m.Type)),
+				attribute.Bool("realtime.datagram", st == nil),
+			)
+		}
+	}
+	ctx := newHandlerContext(base, s.hub, sess, st, m.Type, m.Payload, chain)
 	ctx.Next()
 	for _, err := range ctx.errors {
+		if span != nil {
+			span.RecordError(err)
+			span.SetStatus(otelcodes.Error, err.Error())
+		}
 		if IsTerminate(err) {
 			return err
 		}
-		s.logger.Error("handler error",
+		s.logger.Error("handler error", append(tracing.LogFields(base),
 			zap.String("session", sess.id), zap.Bool("datagram", st == nil), zap.Uint16("stream", ctx.StreamID()),
-			zap.Uint8("type", m.Type), zap.Error(err))
+			zap.Uint8("type", m.Type), zap.Error(err))...)
 	}
 	return nil
 }

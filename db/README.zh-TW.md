@@ -13,7 +13,8 @@
 
 ```go
 wire.Build(
-	db.ProvideSet, // 三種設定與連線，以及 db.Objects
+	db.ProvideSet,      // 三種設定與連線，以及 db.Objects
+	tracing.ProvideSet, // MySQL 與 Redis 需要 tracing 的 binder；永遠不追蹤的程式用 tracing.DisabledSet
 	...
 	provideObjects,
 )
@@ -95,6 +96,11 @@ components:
 | MongoDB | 連線並 ping primary | 中斷連線 |
 
 連不上的資料庫會讓 `Init` 失敗，生命週期會在任何 server 開始接流量之前停止。
+
+**Trace**：MySQL 與 Redis 會在使用時的 context 所屬的 trace 中記錄 client span（[tracing](../tracing/README.zh-TW.md)，啟用時）：gorm 請用 `WithContext(ctx)` 帶入請求的 context，Redis 指令則傳入它們的 `ctx`。
+- MySQL：每條 SQL、交易的開始、commit 與 rollback，記錄原本的 SQL（值以 `?` 表示，絕不記錄值本身）；開啟連線、prepare statement 與讀取資料列不記錄。透過 gorm 底下的 [otelsql](https://github.com/XSAM/otelsql)。
+- Redis：每個指令與 pipeline，只記錄名稱，絕不記錄 key 與值。透過 [redisotel](https://github.com/redis/go-redis/tree/master/extra/redisotel)。
+- 不在任何 trace 中的工作（例如 worker 輪詢資料表）不會開始新的 trace（見 [tracing](../tracing/README.zh-TW.md#取樣) 的 sampler）。
 
 ## 會重試的交易
 

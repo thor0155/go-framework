@@ -64,12 +64,12 @@ client 可以每 10 秒 ping 一次，即使沒有進行中的呼叫也不會被
 
 ## Interceptor
 
-每次呼叫依序經過以下 interceptor，最外層在前：
+在這些之前，每次呼叫會先有一個延續呼叫端 trace 的 server span（[tracing](../tracing/README.zh-TW.md)，啟用時）；health check 沒有。接著依序經過以下 interceptor，最外層在前：
 
 | 順序 | Interceptor | 作用 |
 |---|---|---|
 | 1 | metrics | 依方法與狀態碼統計次數與耗時（[metrics](../metrics/README.zh-TW.md)）；Registry 是 nil 時不加 |
-| 2 | logging | 呼叫結束時寫一行日誌，包含方法、狀態碼與耗時；health check 不寫 |
+| 2 | logging | 呼叫結束時寫一行日誌，包含方法、狀態碼、耗時與已記錄 trace 的 `trace_id`；health check 不寫 |
 | 3 | recovery | panic 會連同 stack 寫入日誌，並回覆 `Internal`（"internal error"）；server 繼續服務 |
 | 4 | 錯誤轉狀態 | `grpcx.ErrorUnaryServerInterceptor`：有註冊 gRPC 對應的錯誤碼，會轉成對應的狀態，並帶上 errorx 錯誤碼與訊息；其他錯誤寫入日誌並回覆 `Internal`（"internal error"），呼叫方看不到細節 |
 | 5 | protovalidate | 違反 [protovalidate](https://github.com/bufbuild/protovalidate) 規則的請求，在 handler 執行前就回覆 `InvalidArgument` |
@@ -107,7 +107,7 @@ func (h *Wallets) Debit(ctx context.Context, req *walletv1.DebitRequest) (*walle
 
 ```go
 srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{h},
-	grpcserver.Interceptors{}, nil, zaptest.NewLogger(t))
+	grpcserver.Interceptors{}, nil, nil, zaptest.NewLogger(t))
 lis := bufconn.Listen(1 << 20)
 go func() { _ = srv.Server().Serve(lis) }()
 t.Cleanup(srv.Server().Stop)

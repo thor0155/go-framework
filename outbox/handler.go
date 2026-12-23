@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/thor0155/go-framework/mq"
+	"github.com/thor0155/go-framework/tracing"
 )
 
 // Handler processes pending messages for a Worker.
@@ -27,6 +29,13 @@ type Handler interface {
 	Handle(ctx context.Context, msgs []*Message) (n int, err error)
 }
 
+// PublishTracing is what JetStreamHandler traces through: Extract continues
+// the trace a message was written in, StartPublish its publish.
+type PublishTracing interface {
+	tracing.Propagator
+	tracing.Messaging
+}
+
 // HandlerFunc adapts a function to Handler.
 type HandlerFunc func(ctx context.Context, msgs []*Message) (int, error)
 
@@ -42,9 +51,17 @@ func (f HandlerFunc) Handle(ctx context.Context, msgs []*Message) (int, error) {
 // published again after a crash (stored, but not yet marked done) is dropped
 // by the stream within its duplicate window. Give every outbox table that
 // publishes to the same stream its own prefix, e.g. "game".
-func JetStreamHandler(m mq.NatsMQ, msgIDPrefix string, timeout time.Duration) Handler {
+//
+// A message written in a trace is published in a producer span of that trace
+// ("send <topic>"), started through tr (package tracing), and carries its
+// context in the NATS header for the consumer's span; nothing of it when
+// tracing is inactive, and nil means tracing.Disabled.
+func JetStreamHandler(m mq.NatsMQ, tr PublishTracing, msgIDPrefix string, timeout time.Duration) Handler {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
+	}
+	if tr == nil {
+		tr = tracing.Disabled()
 	}
 	return HandlerFunc(func(ctx context.Context, msgs []*Message) (int, error) {
 		js := m.JetStream()
@@ -52,10 +69,12 @@ func JetStreamHandler(m mq.NatsMQ, msgIDPrefix string, timeout time.Duration) Ha
 			return 0, errors.New("outbox: nats not connected")
 		}
 		for i, msg := range msgs {
-			pctx, cancel := context.WithTimeout(ctx, timeout)
-			_, err := js.Publish(pctx, msg.Topic, msg.Payload,
-				jetstream.WithMsgID(msgIDPrefix+"-"+strconv.FormatUint(msg.ID, 10)))
+			nm := &nats.Msg{Subject: msg.Topic, Data: msg.Payload, Header: nats.Header{}}
+			sctx, span := tr.StartPublish(tr.Extract(ctx, msg.TraceCarrier()), mq.PublishMessage(msg.Topic, nm.Header))
+			pctx, cancel := context.WithTimeout(sctx, timeout)
+			_, err := js.PublishMsg(pctx, nm, jetstream.WithMsgID(msgIDPrefix+"-"+strconv.FormatUint(msg.ID, 10)))
 			cancel()
+			tracing.End(span, err)
 			if err != nil {
 				return i, errors.Wrapf(err, "outbox: publish %s", msg.Topic)
 			}

@@ -64,13 +64,14 @@ server 本身的逾時：讀取請求 10 秒、寫出回應 30 秒、閒置的 k
 | 順序 | Middleware | 作用 |
 |---|---|---|
 | 1 | metrics | 依路由統計次數、耗時與大小（[metrics](../metrics/README.zh-TW.md)）；略過 probe 與 `/metrics`；Registry 是 nil 時不加 |
-| 2 | recovery | panic 轉成 `500`，server 繼續服務 |
-| 3 | 安全標頭 | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` |
-| 4 | request ID | 沿用請求帶來的 `X-Request-ID`，沒有就產生一個，並放進回應 |
-| 5 | 請求日誌 | 每個請求一行（zap）：method、路徑、狀態碼、耗時、client IP、request ID，以及 handler 用 `c.Error` 加上的錯誤；probe 與 `/metrics` 不寫 |
-| 6 | 帶日誌的 recovery | panic 連同 stack 寫入日誌 |
-| 7 | CORS | 只在 `cors.enabled` 時加上；允許 `Authorization` 標頭 |
-| 8 | 路由 | health 端點、`/metrics`，接著是應用程式的路由 |
+| 2 | tracing | 以路由命名的 server span，延續呼叫端的 `traceparent` header（[tracing](../tracing/README.zh-TW.md)，啟用時）；略過 probe 與 `/metrics` |
+| 3 | recovery | panic 轉成 `500`，server 繼續服務 |
+| 4 | 安全標頭 | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` |
+| 5 | request ID | 沿用請求帶來的 `X-Request-ID`，沒有就產生一個，並放進回應 |
+| 6 | 請求日誌 | 每個請求一行（zap）：method、路徑、狀態碼、耗時、client IP、request ID、已記錄 trace 的 `trace_id` 與 `span_id`，以及 handler 用 `c.Error` 加上的錯誤；probe 與 `/metrics` 不寫 |
+| 7 | 帶日誌的 recovery | panic 連同 stack 寫入日誌 |
+| 8 | CORS | 只在 `cors.enabled` 時加上；允許 `Authorization` 標頭 |
+| 9 | 路由 | health 端點、`/metrics`，接著是應用程式的路由 |
 
 ## 內建端點
 
@@ -91,14 +92,14 @@ server 本身的逾時：讀取請求 10 秒、寫出回應 30 秒、閒置的 k
 |---|---|
 | `ProvideSet` | wire set：設定、`NewGinRouter`、`ConvGinEngineToHandler`、`New` |
 | `RouterRegistry`、`RouterRegistries` | 應用程式提供：它的路由 |
-| `NewGinRouter(log, cfg, registries, metrics)` | 帶有上述 middleware 的 gin engine |
+| `NewGinRouter(log, cfg, registries, metrics, tracing)` | 帶有上述 middleware 的 gin engine |
 | `New(cfg, handler, log)` | 包住任何 `http.Handler` 的 server |
 | `HttpServerConfig`、`CORS` | 上面的設定 |
 
 測試時直接建立 engine，用 `httptest` 處理請求，不需要 port：
 
 ```go
-r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil)
+r := httpserver.NewGinRouter(zaptest.NewLogger(t), &httpserver.HttpServerConfig{}, httpserver.RouterRegistries{h}, nil, nil)
 w := httptest.NewRecorder()
 r.ServeHTTP(w, httptest.NewRequest("GET", "/api/hello/v1/hello", nil))
 ```

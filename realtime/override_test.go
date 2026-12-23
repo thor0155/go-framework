@@ -50,13 +50,13 @@ func names(objs obj.Objects) []string {
 func TestProvideConnections(t *testing.T) {
 	logger := zap.NewNop()
 	sharedNats := mq.NewNatsMQ(&mq.NatsConfig{Active: true}, logger)
-	sharedRedis := db.NewRedisDB(&db.RedisConfig{Active: true}, logger)
+	sharedRedis := db.NewRedisDB(&db.RedisConfig{Active: true}, nil, logger)
 
 	// inactive overrides: the shared components, nothing dedicated
 	cfg := testConfig()
 	cfg.Broker.Driver = DriverNats
 	cfg.Presence.Driver = DriverRedis
-	c := ProvideConnections(cfg, sharedRedis, sharedNats, logger)
+	c := ProvideConnections(cfg, sharedRedis, sharedNats, nil, logger)
 	assert.Same(t, sharedNats, c.brokerNats)
 	assert.Same(t, sharedRedis, c.presenceRedis)
 	assert.Empty(t, c.dedicated)
@@ -65,13 +65,13 @@ func TestProvideConnections(t *testing.T) {
 	cfg.Broker.Nats = mq.NatsConfig{Active: true, URLs: []string{"nats://127.0.0.1:1"}}
 	cfg.Presence.Redis = db.RedisConfig{Active: true, Endpoints: []string{"127.0.0.1:1"}}
 	cfg.Broker.Redis = db.RedisConfig{Active: true, Endpoints: []string{"127.0.0.1:1"}} // ignored: driver is nats
-	c = ProvideConnections(cfg, sharedRedis, sharedNats, logger)
+	c = ProvideConnections(cfg, sharedRedis, sharedNats, nil, logger)
 	assert.NotSame(t, sharedNats, c.brokerNats)
 	assert.Same(t, sharedRedis, c.brokerRedis)
 	assert.Equal(t, []string{"realtime-broker-nats", "realtime-presence-redis"}, names(c.dedicated))
 
 	cfg.Broker.Driver = DriverRedis
-	c = ProvideConnections(cfg, sharedRedis, sharedNats, logger)
+	c = ProvideConnections(cfg, sharedRedis, sharedNats, nil, logger)
 	assert.Equal(t, []string{"realtime-broker-redis", "realtime-presence-redis"}, names(c.dedicated))
 	assert.NotSame(t, c.brokerRedis, c.presenceRedis, "each override opens its own client")
 
@@ -96,13 +96,13 @@ func TestObjectsOrder(t *testing.T) {
 	cfg := testConfig()
 	cfg.Broker.Driver = DriverNats
 	cfg.Broker.Nats = mq.NatsConfig{Active: true, URLs: []string{"nats://127.0.0.1:1"}}
-	conns := ProvideConnections(cfg, nil, nil, logger)
+	conns := ProvideConnections(cfg, nil, nil, nil, logger)
 	b, err := ProvideBroker(cfg, conns, logger)
 	require.NoError(t, err)
 	p, err := ProvidePresence(cfg, conns, logger)
 	require.NoError(t, err)
 	hub := NewClusterHub(cfg, b, p, logger)
-	srv := NewServer(cfg, newFakeTransport(), hub, nil, logger)
+	srv := NewServer(cfg, newFakeTransport(), hub, nil, nil, logger)
 
 	cfg.Presence.Driver = DriverRedis
 	client, err := ProvideClient(cfg, b, p, logger)
@@ -127,7 +127,7 @@ func TestObjectsOrder(t *testing.T) {
 // are nil, proving they are not used.
 func newDedicatedNode(t *testing.T, cfg *Config) (*node, *Connections) {
 	t.Helper()
-	conns := ProvideConnections(cfg, nil, nil, zap.NewNop())
+	conns := ProvideConnections(cfg, nil, nil, nil, zap.NewNop())
 	for _, o := range conns.dedicated {
 		require.NoError(t, o.(obj.Component).Init())
 	}
@@ -138,7 +138,7 @@ func newDedicatedNode(t *testing.T, cfg *Config) (*node, *Connections) {
 	hub := NewClusterHub(cfg, b, p, zap.NewNop())
 	require.NoError(t, hub.Init())
 	tr := newFakeTransport()
-	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, zap.NewNop())
+	srv := NewServer(cfg, tr, hub, HandlerRegistrars{echoHandlers{}}, nil, zap.NewNop())
 	go srv.Start()
 	return &node{hub: hub, server: srv, tr: tr}, conns
 }

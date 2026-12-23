@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/cockroachdb/errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/thor0155/go-framework/grpcx"
 	"github.com/thor0155/go-framework/metrics"
 	"github.com/thor0155/go-framework/obj"
+	"github.com/thor0155/go-framework/tracing"
 	"github.com/thor0155/go-framework/utils"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -23,6 +25,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 
 	pv "buf.build/go/protovalidate"
@@ -55,14 +58,21 @@ type GrpcServer struct {
 
 var _ obj.Server = (*GrpcServer)(nil)
 
-// New builds the server. Interceptors, outermost first: metrics when m is
+// New builds the server. Each call gets a server span first, from tr
+// (package tracing; when tracing is active, and not for health checks; nil
+// means tracing.Disabled), which continues the caller's trace.
+// Interceptors, outermost first: metrics when m is
 // not nil (calls, codes and handling time per method, package metrics;
 // health checks included), logging (one line
-// per call when it ends, health checks skipped), panic recovery
+// per call when it ends, with the trace_id; health checks skipped), panic recovery
 // (codes.Internal), errors to statuses (grpcx.ToStatusError; internal errors
 // logged), protovalidate (codes.InvalidArgument for a request that breaks
 // its rules), then the application's.
-func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, m *metrics.Registry, logger *zap.Logger) (*GrpcServer, error) {
+func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, m *metrics.Registry,
+	tr tracing.GRPCServerBinder, logger *zap.Logger) (*GrpcServer, error) {
+	if tr == nil {
+		tr = tracing.Disabled()
+	}
 	name := "grpc"
 	log := logger.Named(name)
 	validator, err := pv.New()
@@ -72,9 +82,17 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 	notHealth := selector.MatchFunc(func(_ context.Context, c interceptors.CallMeta) bool {
 		return c.Service != healthpb.Health_ServiceDesc.ServiceName
 	})
-	logOpts := []logging.Option{logging.WithLogOnEvents(logging.FinishCall)}
-	recoverOpts := []recovery.Option{recovery.WithRecoveryHandlerContext(func(_ context.Context, p any) error {
-		log.Error("panic", zap.Any("panic", p), zap.Stack("stack"))
+	logOpts := []logging.Option{
+		logging.WithLogOnEvents(logging.FinishCall),
+		logging.WithFieldsFromContext(func(ctx context.Context) logging.Fields {
+			if id := tracing.TraceID(ctx); id != "" {
+				return logging.Fields{tracing.TraceIDKey, id}
+			}
+			return nil
+		}),
+	}
+	recoverOpts := []recovery.Option{recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
+		log.Error("panic", append(tracing.LogFields(ctx), zap.Any("panic", p), zap.Stack("stack"))...)
 		return status.Error(codes.Internal, "internal error")
 	})}
 
@@ -108,6 +126,7 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 		grace = 30 * time.Second
 	}
 	opts := []grpc.ServerOption{
+		tr.GRPCServerOption(isHealthCheck),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: age, MaxConnectionAgeGrace: grace}),
@@ -203,4 +222,9 @@ func zapLogger(l *zap.Logger) logging.Logger {
 			l.Error(msg, f...)
 		}
 	})
+}
+
+// isHealthCheck tells the health service's calls, which get no span.
+func isHealthCheck(info *stats.RPCTagInfo) bool {
+	return strings.HasPrefix(info.FullMethodName, "/"+healthpb.Health_ServiceDesc.ServiceName+"/")
 }

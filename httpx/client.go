@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/thor0155/go-framework/tracing"
 )
 
 // Client calls another service's JSON API whose answers use this package's
@@ -20,10 +21,14 @@ import (
 // apply the call, and retrying the same call gets the same answer) or an
 // unknown outcome (network error, timeout, 5xx): the call may or may not have
 // been applied, so the caller retries it idempotently or compensates.
+//
+// Each call is a client span named "<METHOD> <URL path>" that carries the
+// caller's trace to the server in a traceparent header (package tracing).
 type Client struct {
 	baseURL string
 	header  http.Header
 	http    *http.Client
+	tracing tracing.HTTPClientBinder
 }
 
 type ClientOption func(*Client)
@@ -39,9 +44,17 @@ func WithInternalToken(token string) ClientOption {
 }
 
 // WithHTTPClient replaces the http.Client (its Timeout replaces the timeout
-// given to NewClient).
+// given to NewClient). With WithTracing, NewClient uses a copy whose
+// transport also records the spans.
 func WithHTTPClient(h *http.Client) ClientOption {
 	return func(c *Client) { c.http = h }
+}
+
+// WithTracing makes each call a client span, from tr (package tracing), whose
+// context goes to the server in the traceparent header; nothing when tracing
+// is inactive.
+func WithTracing(tr tracing.HTTPClientBinder) ClientOption {
+	return func(c *Client) { c.tracing = tr }
 }
 
 // NewClient calls the API at baseURL; timeout bounds each call.
@@ -53,6 +66,11 @@ func NewClient(baseURL string, timeout time.Duration, opts ...ClientOption) *Cli
 	}
 	for _, o := range opts {
 		o(c)
+	}
+	if c.tracing != nil {
+		traced := *c.http // a copy: the client WithHTTPClient gave stays as it was
+		traced.Transport = c.tracing.HTTPTransport(traced.Transport)
+		c.http = &traced
 	}
 	return c
 }

@@ -68,11 +68,32 @@ Disconnects and reconnects are logged as warnings. Asynchronous errors, such as 
 
 The services publish and subscribe only. They never create or change a JetStream stream. Streams are defined outside the code: a `nats stream add --config` file applied by an init job in Compose, or a NACK `Stream` resource on Kubernetes. Replicas of two versions then cannot rewrite a stream during a rolling update, and the services' NATS account needs no stream admin rights.
 
+## Traces across messages
+
+A message carries the trace of whoever published it in its header (W3C `traceparent`), so the consumer's span joins that trace. tracing's `Messaging` starts the spans for every broker ([tracing](../tracing/README.md#messages)); this package gives it NATS's adapters: `HeaderCarrier`, a NATS header as a carrier, and `PublishMessage` and `ConsumeMessage`, which describe a message.
+
+```go
+// c.tracing is a tracing.Messaging, from wire
+func (c *Consumer) handle(msg jetstream.Msg) {
+	ctx, span := c.tracing.StartConsume(c.ctx, mq.ConsumeMessage(msg)) // "process <subject>", a child of the publish
+	defer span.End()
+	...
+}
+
+nm := nats.NewMsg(subject)
+ctx, span := c.tracing.StartPublish(ctx, mq.PublishMessage(subject, nm.Header)) // writes the trace into the header
+_, err := js.PublishMsg(ctx, nm)
+tracing.End(span, err)
+```
+
+`outbox.JetStreamHandler` publishes this way.
+
 ## API
 
 | Name | Use |
 |---|---|
 | `ProvideSet`, `Objects` | Wire set, and the component for the lifecycle |
+| `HeaderCarrier`, `PublishMessage`, `ConsumeMessage` | The trace across a message, above |
 | `NatsMQ` | `Conn()` the `*nats.Conn`; `JetStream()` its JetStream context (both nil before `Init` or when inactive) |
 | `NatsConfig`, `NewNatsConfig` | The configuration above |
 | `Phase` | The component's lifecycle phase (1) |

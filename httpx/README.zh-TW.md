@@ -143,7 +143,9 @@ err := platform.Do(ctx, http.MethodPost, "/wallets/debit", DebitRequest{...}, &o
 if r, ok := httpx.AsRefused(err); ok && r.Code == "InsufficientBalance" { ... }
 ```
 
-Option：`WithInternalToken(token)`、`WithHeader(key, value)`，以及使用自訂 transport 的 `WithHTTPClient(h)`（它的 `Timeout` 會取代傳給 `NewClient` 的值）。回應只讀到一定大小為止。
+Option：`WithInternalToken(token)`、`WithHeader(key, value)`、使用自訂 transport 的 `WithHTTPClient(h)`（它的 `Timeout` 會取代傳給 `NewClient` 的值），以及 `WithTracing(tr)`。回應只讀到一定大小為止。
+
+加上 `WithTracing(tr)`（`tracing.HTTPClientBinder`）時，每次呼叫都是一個名為 `<METHOD> <URL 路徑>` 的 client span，並在 `traceparent` header 送出它的 context，讓 server 的 span 加入呼叫端的 trace（[tracing](../tracing/README.zh-TW.md)）。用 `WithHTTPClient` 傳入的 client 會透過一份做同樣事情的副本使用。
 
 ## API
 

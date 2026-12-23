@@ -71,7 +71,7 @@ func requests(t *testing.T, m *metrics.Registry, method, route, code string) flo
 func TestMetrics(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	m := metrics.New()
-	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, m)
+	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, m, nil)
 	serve := func(method, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
@@ -117,7 +117,7 @@ func TestMetrics(t *testing.T) {
 
 func TestWithoutMetrics(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil)
+	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil, nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/members/1", nil))
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -130,7 +130,7 @@ func TestMetricsStartedAndSizes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	m := metrics.New()
 	reg := members{release: make(chan struct{})}
-	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{reg}, m)
+	r := NewGinRouter(zaptest.NewLogger(t), &HttpServerConfig{}, RouterRegistries{reg}, m, nil)
 	slow := map[string]string{"method": "GET", "route": "/slow"}
 	inProgress := func() float64 {
 		started, _, _ := series(t, m, "http_requests_started_total", slow)

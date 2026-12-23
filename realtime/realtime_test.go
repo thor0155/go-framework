@@ -16,6 +16,7 @@ import (
 	localbroker "github.com/thor0155/go-framework/realtime/broker/local"
 	localpresence "github.com/thor0155/go-framework/realtime/presence/local"
 	"github.com/thor0155/go-framework/realtime/transport"
+	"github.com/thor0155/go-framework/tracing"
 	"go.uber.org/zap"
 )
 
@@ -326,6 +327,12 @@ func testConfig() *Config {
 // newCluster creates nodes sharing one broker and presence, simulating a cluster.
 func newCluster(t *testing.T, n int, extra ...HandlerRegistrar) []*node {
 	t.Helper()
+	return newTracedCluster(t, n, nil, extra...)
+}
+
+// newTracedCluster is newCluster with its servers tracing through tracer.
+func newTracedCluster(t *testing.T, n int, tracer tracing.Tracers, extra ...HandlerRegistrar) []*node {
+	t.Helper()
 	b := localbroker.New()
 	p := localpresence.New()
 	nodes := make([]*node, n)
@@ -335,7 +342,7 @@ func newCluster(t *testing.T, n int, extra ...HandlerRegistrar) []*node {
 		hub := NewClusterHub(cfg, b, p, zap.NewNop())
 		require.NoError(t, hub.Init())
 		tr := newFakeTransport()
-		srv := NewServer(cfg, tr, hub, append(HandlerRegistrars{echoHandlers{}}, extra...), zap.NewNop())
+		srv := NewServer(cfg, tr, hub, append(HandlerRegistrars{echoHandlers{}}, extra...), tracer, zap.NewNop())
 		go srv.Start()
 		nodes[i] = &node{hub: hub, server: srv, tr: tr}
 	}

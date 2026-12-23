@@ -36,7 +36,7 @@ func newTable(t *testing.T) (*gorm.DB, *Store) {
 	db := mysql.DB(t)
 	name := fmt.Sprintf("outbox_t%d", tables.Add(1))
 	require.NoError(t, CreateTable(db, name))
-	return db, NewStore(name)
+	return db, NewStore(name, nil)
 }
 
 func add(t *testing.T, db *gorm.DB, s *Store, topics ...string) {
