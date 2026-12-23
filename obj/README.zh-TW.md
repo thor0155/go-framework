@@ -21,7 +21,7 @@
 
 不符合任何介面的物件會被忽略，並在日誌中留下警告。
 
-框架套件已經實作了這些介面。例如 `db` 的 MySQL、MongoDB、Redis 是第 1 階段的 component 與 closeable，`mq` 的 NATS 也一樣；`httpserver.HttpServer` 和 `cmder.Server` 是 server。
+框架套件已經實作了這些介面。例如 `db` 的 MySQL、Redis，以及 `db/mongodb` 的 MongoDB，是第 1 階段的 component 與 closeable，`mq` 的 NATS 也一樣；`httpserver.HttpServer` 和 `cmder.Server` 是 server。
 
 ## 流程
 

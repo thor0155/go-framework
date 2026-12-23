@@ -1,10 +1,11 @@
-# db：生命週期中的 MySQL、MongoDB 與 Redis
+# db：生命週期中的 MySQL、Redis 與 MongoDB
 
 [English](README.md)
 
 `db` 把資料庫連線做成生命週期的 component：
 
-- MySQL（透過 gorm）、MongoDB，以及 Redis（single、sentinel 或 cluster）；
+- MySQL（透過 gorm），以及 Redis（single、sentinel 或 cluster）；
+- MongoDB 在獨立的套件 [`db/mongodb`](#mongodb)，沒用到它的程式就不必編譯它的 driver；
 - 各自由 YAML 設定，在第 1 階段、任何 server 啟動前建立連線，關閉時一併關閉。
 
 它也提供 `Transaction`（遇到 deadlock 時重跑 MySQL 交易），以及把連線放進 `context.Context` 的輔助函式。
@@ -13,7 +14,7 @@
 
 ```go
 wire.Build(
-	db.ProvideSet,      // 三種設定與連線，以及 db.Objects
+	db.ProvideSet,      // MySQL 與 Redis 的設定與連線，以及 db.Objects
 	tracing.ProvideSet, // MySQL 與 Redis 需要 tracing 的 binder；永遠不追蹤的程式用 tracing.DisabledSet
 	...
 	provideObjects,
@@ -73,7 +74,7 @@ components:
       poolSize: 20
       minIdleConns: 5
       poolTimeout: 30s
-    mongodb:
+    mongodb:                     # 由 db/mongodb 讀取
       active: false
       hosts: [mongo:27017]
       dbname: app_db
@@ -128,18 +129,38 @@ ctx = db.WithGorm(ctx, mysql.Session())
 tx := db.GetGorm(ctx) // 已綁定 ctx
 ```
 
-`WithGorm`、`WithRedis`、`WithMongodb` 把連線存進 context，對應的 `Get...` 函式再把它取出來。`db.NewContext(parent)` 以方法提供同樣的功能：`WithGorm(...)` 會把 gorm session 綁定到這個 context，`GetGorm()` 取回它。
+`WithGorm`、`WithRedis` 把連線存進 context，對應的 `Get...` 函式再把它取出來。`db.NewContext(parent)` 以方法提供同樣的功能：`WithGorm(...)` 會把 gorm session 綁定到這個 context，`GetGorm()` 取回它。
+
+## MongoDB
+
+MongoDB 在 `db/mongodb` 套件。`db` 套件不 import 它，所以只用 MySQL 與 Redis 的程式不會編譯 MongoDB 的 driver（約 50 個套件）。用到 MongoDB 的程式再加上它的 set：
+
+```go
+wire.Build(
+	db.ProvideSet,
+	mongodb.ProvideSet, // components.db.mongodb、連線，以及 mongodb.Objects
+	...
+)
+```
+
+| 名稱 | 用途 |
+|---|---|
+| `mongodb.DB` | `Client()`、`Database()`（設定的 `dbname`） |
+| `mongodb.New`、`mongodb.Config`、`mongodb.NewConfig` | component 與它的設定 |
+| `mongodb.ProvideSet`、`mongodb.Objects` | wire set，以及交給生命週期的 component |
+| `mongodb.WithClient`、`mongodb.ClientFrom` | 把 client 放進 context（沒有時 `ClientFrom` 回傳 nil） |
+| `mongodbtest.New` | 給測試用：在 `Init` 時以容器啟動的 `mongodb.DB`（testcontainers，`mongo:8`），資料庫為 `test`，`Close` 時停止 |
+
+只有測試會 import `db/mongodb/mongodbtest`：它會編譯 testcontainers 與 Docker client，正式程式的執行檔不需要這些。MongoDB 的 migration 在 `migrator/mongomigrator` 套件。
 
 ## API
 
 | 名稱 | 用途 |
 |---|---|
-| `ProvideSet`、`Objects` | wire set，以及交給生命週期的三個 component |
+| `ProvideSet`、`Objects` | wire set，以及交給生命週期的兩個 component（MySQL、Redis） |
 | `MysqlDB` | `Client()` 是共用的 `*gorm.DB`；`Session()` 是在它上面開的新 session，不帶先前呼叫的條件 |
 | `RedisDB` | `Client()` 是 `redis.UniversalClient`（single、sentinel 或 cluster） |
-| `MongoDB` | `Client()`、`Database()`（設定的 `dbname`） |
-| `MySQLConfig`、`RedisConfig`、`MongoConfig` | 上面的設定 |
+| `MySQLConfig`、`RedisConfig` | 上面的設定 |
 | `Transaction`、`TxAttempts`、`TxBackoff`、`Retryable` | 會重試的交易 |
-| `WithGorm`、`GetGorm`、`WithRedis`、`GetRedis`、`WithMongodb`、`GetMongodb`、`Context` | 把連線放進 context |
-| `NewMockMongoDB` | 給測試用：在 `Init` 時以容器啟動的 MongoDB（testcontainers，`mongo:8`），資料庫為 `test` |
-| `DatabasePhase` | 三者所在的生命週期階段（1） |
+| `WithGorm`、`GetGorm`、`WithRedis`、`GetRedis`、`Context` | 把連線放進 context |
+| `DatabasePhase` | 各資料庫（含 MongoDB）所在的生命週期階段（1） |

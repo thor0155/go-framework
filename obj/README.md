@@ -21,7 +21,7 @@ Every object has a name. What the lifecycle does with an object depends on which
 
 An object that matches none of them is ignored, with a warning in the log.
 
-Framework packages already implement these. For example, `db` MySQL, MongoDB and Redis are components and closeables in phase 1, `mq` NATS is the same, and `httpserver.HttpServer` and `cmder.Server` are servers.
+Framework packages already implement these. For example, `db` MySQL and Redis, and `db/mongodb` MongoDB, are components and closeables in phase 1, `mq` NATS is the same, and `httpserver.HttpServer` and `cmder.Server` are servers.
 
 ## Flow
 

@@ -12,11 +12,10 @@ var ProvideSet = wire.NewSet(
 	NewRedisDB,
 	NewMysqlConfig,
 	NewMysqlDB,
-	NewMongoConfig,
-	NewMongoDB,
 	ProvideObjects,
 )
 
-func ProvideObjects(mysqlDB MysqlDB, mongoDB MongoDB, redisDB RedisDB) Objects {
-	return Objects{mysqlDB, mongoDB, redisDB}
+// ProvideObjects is MySQL and Redis; MongoDB is package db/mongodb's.
+func ProvideObjects(mysqlDB MysqlDB, redisDB RedisDB) Objects {
+	return Objects{mysqlDB, redisDB}
 }

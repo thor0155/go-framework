@@ -1,10 +1,11 @@
-package db
+package mongodb
 
 import (
 	"context"
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/thor0155/go-framework/db"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/utils"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -15,7 +16,9 @@ import (
 	"go.uber.org/zap"
 )
 
-type MongoDB interface {
+// DB is the MongoDB component: a client connected on Init, and the
+// configured database.
+type DB interface {
 	obj.Component
 	obj.Closeable
 	obj.Phaseable
@@ -26,7 +29,7 @@ type MongoDB interface {
 type mongoDB struct {
 	logger          *zap.Logger
 	client          *mongo.Client
-	cfg             *MongoConfig
+	cfg             *Config
 	name            string
 	defaultDatabase *mongo.Database
 }
@@ -44,20 +47,23 @@ type authInfoResult struct {
 	} `bson:"authInfo"`
 }
 
-// Database implements [MongoDB].
+// Database implements [DB].
 func (m *mongoDB) Database() *mongo.Database {
 	return m.defaultDatabase
 }
 
-// Close implements [MongoDB].
+// Close implements [DB].
 func (m *mongoDB) Close(ctx context.Context) error {
 	if m.client == nil {
 		return nil
 	}
-	return errors.WithStack(m.client.Disconnect(ctx))
+	if err := m.client.Disconnect(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
-// Active implements [MongoDB].
+// Active implements [DB].
 func (m *mongoDB) Active() bool {
 	return m.cfg.Active
 }
@@ -67,10 +73,10 @@ func (m *mongoDB) Client() *mongo.Client {
 }
 
 func (m *mongoDB) Phase() int {
-	return DatabasePhase
+	return db.DatabasePhase
 }
 
-// Init implements [MongoDB].
+// Init implements [DB].
 func (m *mongoDB) Init() error {
 	opts := options.Client().
 		SetHosts(m.cfg.Hosts).
@@ -169,12 +175,13 @@ func (m *mongoDB) Check(ctx context.Context) error {
 	return nil
 }
 
-// Name implements [MongoDB].
+// Name implements [DB].
 func (m *mongoDB) Name() string {
 	return m.name
 }
 
-func NewMongoDB(cfg *MongoConfig, logger *zap.Logger) MongoDB {
+// New is the component of cfg (components.db.mongodb); it connects on Init.
+func New(cfg *Config, logger *zap.Logger) DB {
 	name := "mongodb"
 	return &mongoDB{
 		cfg:    cfg,
