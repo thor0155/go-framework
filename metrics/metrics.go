@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/wire"
 	grpcprom "github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -17,11 +16,6 @@ import (
 
 // Path is where httpserver serves the metrics.
 const Path = "/metrics"
-
-// ProvideSet provides the process's one *Registry. Add it to the
-// application's wire set next to httpserver's and grpcserver's, which take
-// the Registry.
-var ProvideSet = wire.NewSet(New)
 
 // Registry holds a process's metrics in a Prometheus registry of its own,
 // not the global default one, so that two Registries (in tests, say) never

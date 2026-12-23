@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 
 	"github.com/cockroachdb/errors"
-	"github.com/google/wire"
 	"github.com/thor0155/go-framework/obj"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
@@ -28,15 +27,6 @@ const Phase int = 2
 
 // Name is the lifecycle name.
 const Name = "tracing"
-
-// ProvideSet provides the Tracing and its lifecycle Objects.
-var ProvideSet = wire.NewSet(ProvideConfig, New, ProvideObjects)
-
-// Objects are the lifecycle objects of tracing.
-type Objects obj.Objects
-
-// ProvideObjects returns the Tracing, for the lifecycle.
-func ProvideObjects(t *Tracing) Objects { return Objects{t} }
 
 // Tracing is a lifecycle component: Init sets the global tracer provider,
 // Close sends the spans still buffered and stops.
