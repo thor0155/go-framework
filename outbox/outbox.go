@@ -24,13 +24,14 @@
 // reported it handled, so a crash in between hands it over again. Consumers
 // deduplicate by an ID in the payload.
 //
-// Create the table (DefaultTable unless configured) with CreateTable from a
-// migration of the service. Its shape in MySQL 8+:
+// Create the table (DefaultTable unless configured) with CreateTable, then
+// AddHeaders, from a migration of the service. Its shape in MySQL 8+:
 //
 //	CREATE TABLE outbox (
 //	  id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
 //	  topic        VARCHAR(64) NOT NULL,
 //	  payload      MEDIUMBLOB NOT NULL,
+//	  headers      BLOB NULL,              -- AddHeaders, schema version 2
 //	  created_at   DATETIME(3) NOT NULL,
 //	  published_at DATETIME(3) NULL,
 //	  INDEX idx_outbox_published_at (published_at),
@@ -43,6 +44,12 @@
 // CONVERT(payload USING utf8mb4). published_at is set when the message was
 // handled, whatever the Handler does.
 //
+// headers carry the trace (package tracing) of the change that wrote the
+// message across to whoever handles it: Add stores the trace context of its
+// transaction's context, and JetStreamHandler sends it with the message, so
+// the consumer's span (mq.StartConsume) joins the same trace. A table
+// without the column (schema version 1) works as before, without it.
+//
 // Pending rows are locked with SELECT ... FOR UPDATE SKIP LOCKED, so several
 // replicas can run a Worker. A Worker hands its messages over in ID order;
 // with several replicas, batches run in parallel and the order across them is
@@ -50,9 +57,14 @@
 package outbox
 
 import (
+	"context"
+	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -62,18 +74,43 @@ const DefaultTable = "outbox"
 
 // Message is one outbox row.
 type Message struct {
-	ID          uint64 `gorm:"primaryKey"`
-	Topic       string
-	Payload     []byte
+	ID      uint64 `gorm:"primaryKey"`
+	Topic   string
+	Payload []byte
+	// Headers is the trace context of the change that wrote the message, a
+	// JSON object (traceparent, tracestate, baggage); nil when it was in no
+	// trace or the table has no headers column.
+	Headers     []byte
 	CreatedAt   time.Time
 	PublishedAt *time.Time
+}
+
+// TraceContext returns ctx in the trace m.Headers carries.
+func (m *Message) TraceContext(ctx context.Context) context.Context {
+	if len(m.Headers) == 0 {
+		return ctx
+	}
+	var c propagation.MapCarrier
+	if json.Unmarshal(m.Headers, &c) != nil {
+		return ctx
+	}
+	return otel.GetTextMapPropagator().Extract(ctx, c)
 }
 
 // Store reads and writes the outbox table, or with Scope the messages of some
 // topics in it.
 type Store struct {
-	table  string
-	topics []string // nil: every topic
+	table   string
+	topics  []string // nil: every topic
+	headers *columnCheck
+}
+
+// columnCheck remembers whether the table has the headers column, once it
+// was found out; a Store and its scopes share it.
+type columnCheck struct {
+	mu    sync.Mutex
+	known bool
+	has   bool
 }
 
 // NewStore uses table, or DefaultTable when table is empty.
@@ -81,7 +118,7 @@ func NewStore(table string) *Store {
 	if table == "" {
 		table = DefaultTable
 	}
-	return &Store{table: table}
+	return &Store{table: table, headers: &columnCheck{}}
 }
 
 // Scope returns a Store of the same table limited to topics: Add refuses
@@ -94,7 +131,7 @@ func (s *Store) Scope(topics ...string) *Store {
 	if s.topics != nil {
 		panic("outbox: Scope of a scope")
 	}
-	return &Store{table: s.table, topics: append([]string(nil), topics...)}
+	return &Store{table: s.table, topics: append([]string(nil), topics...), headers: s.headers}
 }
 
 // Table returns the table name.
@@ -125,7 +162,9 @@ func (s *Store) query(db *gorm.DB) *gorm.DB {
 }
 
 // Add writes payload for topic inside the caller's transaction tx. A scope
-// refuses a topic it does not name.
+// refuses a topic it does not name. The message keeps the trace context of
+// tx's context (db.WithContext(ctx).Transaction(...)) when the table has the
+// headers column.
 func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 	if !s.inScope(topic) {
 		return errors.Newf("outbox: topic %q is not in the scope %v", topic, s.topics)
@@ -134,7 +173,53 @@ func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 		payload = []byte{} // the column is NOT NULL
 	}
 	m := &Message{Topic: topic, Payload: payload, CreatedAt: time.Now()}
-	return errors.WithStack(tx.Table(s.table).Create(m).Error)
+	if h := traceHeaders(tx.Statement.Context); h != nil {
+		has, err := s.hasHeaders(tx)
+		if err != nil {
+			return err
+		}
+		if has {
+			m.Headers = h
+		}
+	}
+	q := tx.Table(s.table)
+	if m.Headers == nil {
+		q = q.Omit("headers") // also for a table without the column
+	}
+	return errors.WithStack(q.Create(m).Error)
+}
+
+// traceHeaders is ctx's trace context as Message.Headers, nil when ctx is
+// in no trace.
+func traceHeaders(ctx context.Context) []byte {
+	if ctx == nil {
+		return nil
+	}
+	c := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(ctx, c)
+	if len(c) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(c) // a map of strings always marshals
+	return b
+}
+
+// hasHeaders reports whether the table has the headers column, asking the
+// database the first time only.
+func (s *Store) hasHeaders(tx *gorm.DB) (bool, error) {
+	c := s.headers
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.known {
+		var n int64
+		err := tx.Raw("SELECT COUNT(*) FROM information_schema.columns "+
+			"WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'headers'", s.table).Scan(&n).Error
+		if err != nil {
+			return false, errors.Wrap(err, "outbox: look for the headers column")
+		}
+		c.known, c.has = true, n > 0
+	}
+	return c.has, nil
 }
 
 // LockPending locks up to limit pending messages, oldest first, skipping rows

@@ -15,7 +15,10 @@ import (
 	"github.com/thor0155/go-framework/grpcx"
 	"github.com/thor0155/go-framework/metrics"
 	"github.com/thor0155/go-framework/obj"
+	"github.com/thor0155/go-framework/tracing"
 	"github.com/thor0155/go-framework/utils"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/filters"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -55,10 +58,12 @@ type GrpcServer struct {
 
 var _ obj.Server = (*GrpcServer)(nil)
 
-// New builds the server. Interceptors, outermost first: metrics when m is
+// New builds the server. Each call gets a server span first (package
+// tracing; health checks skipped), which continues the caller's trace.
+// Interceptors, outermost first: metrics when m is
 // not nil (calls, codes and handling time per method, package metrics;
 // health checks included), logging (one line
-// per call when it ends, health checks skipped), panic recovery
+// per call when it ends, with the trace_id; health checks skipped), panic recovery
 // (codes.Internal), errors to statuses (grpcx.ToStatusError; internal errors
 // logged), protovalidate (codes.InvalidArgument for a request that breaks
 // its rules), then the application's.
@@ -72,9 +77,17 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 	notHealth := selector.MatchFunc(func(_ context.Context, c interceptors.CallMeta) bool {
 		return c.Service != healthpb.Health_ServiceDesc.ServiceName
 	})
-	logOpts := []logging.Option{logging.WithLogOnEvents(logging.FinishCall)}
-	recoverOpts := []recovery.Option{recovery.WithRecoveryHandlerContext(func(_ context.Context, p any) error {
-		log.Error("panic", zap.Any("panic", p), zap.Stack("stack"))
+	logOpts := []logging.Option{
+		logging.WithLogOnEvents(logging.FinishCall),
+		logging.WithFieldsFromContext(func(ctx context.Context) logging.Fields {
+			if id := tracing.TraceID(ctx); id != "" {
+				return logging.Fields{tracing.TraceIDKey, id}
+			}
+			return nil
+		}),
+	}
+	recoverOpts := []recovery.Option{recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
+		log.Error("panic", append(tracing.LogFields(ctx), zap.Any("panic", p), zap.Stack("stack"))...)
 		return status.Error(codes.Internal, "internal error")
 	})}
 
@@ -108,6 +121,8 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 		grace = 30 * time.Second
 	}
 	opts := []grpc.ServerOption{
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(
+			filters.Not(filters.ServiceName(healthpb.Health_ServiceDesc.ServiceName))))),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: age, MaxConnectionAgeGrace: grace}),

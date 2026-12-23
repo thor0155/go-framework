@@ -1,0 +1,55 @@
+package tracing
+
+import (
+	"time"
+
+	"github.com/thor0155/go-framework/config"
+)
+
+// ConfigKey is where the tracing configuration lives.
+const ConfigKey = "components.tracing"
+
+// Config is the tracing configuration. Inactive, the process records no
+// span, but still passes on the trace context of the requests and messages
+// it handles (see New).
+type Config struct {
+	Active bool `mapstructure:"active"`
+	// ServiceName is the service.name of every span, e.g. "game". Required
+	// when active.
+	ServiceName string `mapstructure:"serviceName"`
+	// ServiceVersion is the service.version, e.g. the release tag; optional.
+	ServiceVersion string `mapstructure:"serviceVersion"`
+	// Environment is the deployment.environment.name, e.g. "local"; optional.
+	Environment string `mapstructure:"environment"`
+	// Endpoint is the OTLP gRPC receiver, host:port, e.g.
+	// "tempo.monitoring.svc:4317". Required when active.
+	Endpoint string `mapstructure:"endpoint"`
+	// Insecure sends without TLS, inside the cluster network.
+	Insecure bool `mapstructure:"insecure"`
+	// SampleRatio is the share of new traces recorded, 0 to 1; 0 means 1
+	// (every trace). A request or message that arrives in a trace follows
+	// its sender's decision instead.
+	SampleRatio float64 `mapstructure:"sampleRatio"`
+	// ExportTimeout bounds one export; 0 means 10s.
+	ExportTimeout time.Duration `mapstructure:"exportTimeout"`
+}
+
+// ApplyDefaults fills the zero values that have a default.
+func (c *Config) ApplyDefaults() {
+	if c.SampleRatio <= 0 || c.SampleRatio > 1 {
+		c.SampleRatio = 1
+	}
+	if c.ExportTimeout <= 0 {
+		c.ExportTimeout = 10 * time.Second
+	}
+}
+
+// ProvideConfig reads ConfigKey.
+func ProvideConfig(helper config.ConfigHelper) (*Config, error) {
+	var c Config
+	if err := helper.UnmarshalKey(ConfigKey, &c); err != nil {
+		return nil, err
+	}
+	c.ApplyDefaults()
+	return &c, nil
+}

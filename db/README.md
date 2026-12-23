@@ -96,6 +96,11 @@ components:
 
 A store that cannot be reached fails `Init`, and the lifecycle stops before any server takes traffic.
 
+**Traces.** MySQL and Redis record client spans in the trace of the context they are used in ([tracing](../tracing/README.md)): give gorm the request's context with `WithContext(ctx)`, and Redis commands their `ctx`.
+- MySQL: each statement, transaction begin, commit and rollback, with the SQL as written (`?` for the values, never the values); none for opening connections, preparing statements or reading rows. Through [otelsql](https://github.com/XSAM/otelsql), under gorm.
+- Redis: each command and pipeline, by name only, never its keys or values. Through [redisotel](https://github.com/redis/go-redis/tree/master/extra/redisotel).
+- Work outside any trace, such as a worker polling a table, starts no trace (see the sampler in [tracing](../tracing/README.md#sampling)).
+
 ## Transactions that retry
 
 InnoDB resolves a deadlock by rolling back one of the transactions, and the MySQL manual asks applications to retry it. Under load, this happens even when every transaction locks in a sound order. `db.Transaction` does that retry:

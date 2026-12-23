@@ -50,6 +50,7 @@ worker := outbox.NewWorker(store, outbox.Config{}, mysql.Session,
 
 - 每則訊息帶有 ID `<prefix>-<id>`。crash 後重新發布的訊息（已存下、但還沒標為完成）會在 stream 的去重時間窗內被丟棄。發布到同一個 stream 的每個 outbox 資料表，要用各自的 prefix。
 - 沒有 stream 會存的 subject 會發布失敗，訊息會在之後重試。stream 是基礎設施，在服務之外建立（[mq](../mq/README.zh-TW.md#stream-是基礎設施)）。
+- 在 trace 中寫入的訊息，會在該 trace 的 producer span `send <topic>` 中發布，它的 context 放進 NATS header；消費端用 `mq.StartConsume` 延續（[tracing](../tracing/README.zh-TW.md#跨-nats-的訊息)）。
 
 自己的 Handler：
 
@@ -90,11 +91,14 @@ mailWorker := outbox.NewWorker(mail, outbox.Config{BatchSize: 10}, mysql.Session
 
 ## 資料表
 
-在服務的 migration 中建立，和其他資料表放在同一個交易：
+在服務的 migration 中建立，和其他資料表放在同一個交易，並加上 headers 欄位（schema 第 2 版）：
 
 ```go
 Migrate:  func(tx *gorm.DB) error { return outbox.CreateTable(tx, outbox.DefaultTable) },
 Rollback: func(tx *gorm.DB) error { return outbox.DropTable(tx, outbox.DefaultTable) },
+
+Migrate:  func(tx *gorm.DB) error { return outbox.AddHeaders(tx, outbox.DefaultTable) },
+Rollback: func(tx *gorm.DB) error { return outbox.DropHeaders(tx, outbox.DefaultTable) },
 ```
 
 ```sql
@@ -102,6 +106,7 @@ CREATE TABLE outbox (
   id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   topic        VARCHAR(64) NOT NULL,
   payload      MEDIUMBLOB NOT NULL,
+  headers      BLOB NULL,              -- AddHeaders，第 2 版
   created_at   DATETIME(3) NOT NULL,
   published_at DATETIME(3) NULL,
   INDEX idx_outbox_published_at (published_at),
@@ -109,7 +114,8 @@ CREATE TABLE outbox (
 );
 ```
 
-- `CreateTable` 建立的內容永遠不變（schema 第 1 版），所以呼叫它的 migration 不論何時執行，結果都一樣。之後若有新版本，會以另一個升級資料表的函式提供。
+- `CreateTable` 建立的內容永遠不變（schema 第 1 版），所以呼叫它的 migration 不論何時執行，結果都一樣。之後的版本以另外的升級函式提供：`AddHeaders` 是第 2 版。
+- `headers` 是寫入這則訊息的那次變更的 trace context，為 JSON 物件（`traceparent` 等），不在 trace 中時為 NULL。`Add` 從交易的 context 取得。沒有這個欄位的資料表（第 1 版）照常運作，只是沒有 trace：`Add` 每個 Store 只會查一次有沒有這個欄位。
 - 對小的 payload 來說，`MEDIUMBLOB`（最大 16 MB）的成本不比 `BLOB` 高，還能容納超過 NATS 預設 1 MB 上限的訊息。要在 SQL 中讀取 JSON payload，請用 `CONVERT(payload USING utf8mb4)`。
 - 訊息處理完成時就會設定 `published_at`，不論 Handler 實際做了什麼。
 
@@ -136,3 +142,5 @@ CREATE TABLE outbox (
 | `Handler`、`HandlerFunc`、`JetStreamHandler` | 訊息的處理方式 |
 | `Message`、`Config` | 一筆資料列，以及 Worker 的設定 |
 | `CreateTable`、`DropTable`、`DefaultTable` | 資料表 |
+| `AddHeaders`、`DropHeaders` | schema 第 2 版，以及退回 |
+| `Message.TraceContext(ctx)` | 帶上訊息所屬 trace 的 ctx，供自己的 Handler 使用 |

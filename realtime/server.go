@@ -9,8 +9,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/realtime/transport"
+	"github.com/thor0155/go-framework/tracing"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
+
+// tracer records the spans of the message types Router.Trace names.
+var tracer = otel.Tracer("github.com/thor0155/go-framework/realtime")
 
 const ServerName = "realtime"
 
@@ -206,17 +214,33 @@ func (s *Server) dispatchDatagram(sess *session, m transport.Message) error {
 	return s.run(sess, nil, m, chain)
 }
 
-// run executes a chain; st is nil for a datagram.
+// run executes a chain; st is nil for a datagram. A type Router.Trace names
+// runs in a span of its own.
 func (s *Server) run(sess *session, st *stream, m transport.Message, chain []Handler) error {
-	ctx := newHandlerContext(sess.ctx, s.hub, sess, st, m.Type, m.Payload, chain)
+	base := sess.ctx
+	var span trace.Span
+	if name, ok := s.router.spanName(m.Type); ok {
+		base, span = tracer.Start(base, name, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(
+			attribute.String("realtime.transport", sess.transport),
+			attribute.String("realtime.session", sess.id),
+			attribute.Int("realtime.message.type", int(m.Type)),
+			attribute.Bool("realtime.datagram", st == nil),
+		))
+		defer span.End()
+	}
+	ctx := newHandlerContext(base, s.hub, sess, st, m.Type, m.Payload, chain)
 	ctx.Next()
 	for _, err := range ctx.errors {
+		if span != nil {
+			span.RecordError(err)
+			span.SetStatus(otelcodes.Error, err.Error())
+		}
 		if IsTerminate(err) {
 			return err
 		}
-		s.logger.Error("handler error",
+		s.logger.Error("handler error", append(tracing.LogFields(base),
 			zap.String("session", sess.id), zap.Bool("datagram", st == nil), zap.Uint16("stream", ctx.StreamID()),
-			zap.Uint8("type", m.Type), zap.Error(err))
+			zap.Uint8("type", m.Type), zap.Error(err))...)
 	}
 	return nil
 }

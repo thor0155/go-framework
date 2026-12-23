@@ -18,11 +18,15 @@ import (
 	"gorm.io/gorm"
 )
 
-var mysqlEnv testenv.MySQL
+var (
+	mysqlEnv testenv.MySQL
+	redisEnv testenv.Redis
+)
 
 func TestMain(m *testing.M) {
 	code := m.Run()
 	mysqlEnv.Stop()
+	redisEnv.Stop()
 	os.Exit(code)
 }
 

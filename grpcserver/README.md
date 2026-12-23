@@ -64,12 +64,12 @@ Clients may ping every 10 seconds, even with no call in flight, without being cu
 
 ## The interceptors
 
-Each call goes through these, outermost first:
+Before them, each call gets a server span that continues the caller's trace ([tracing](../tracing/README.md)); health checks get none. Each call then goes through these, outermost first:
 
 | Order | Interceptor | What it does |
 |---|---|---|
 | 1 | metrics | Counts and times the call by method and code ([metrics](../metrics/README.md)); left out when the Registry is nil |
-| 2 | logging | One line when the call ends, with its method, code and time; health checks are not logged |
+| 2 | logging | One line when the call ends, with its method, code, time and the `trace_id` of a recorded trace; health checks are not logged |
 | 3 | recovery | A panic is logged with its stack and answered with `Internal` ("internal error"); the server goes on serving |
 | 4 | errors to statuses | `grpcx.ErrorUnaryServerInterceptor`: an error with a code registered for gRPC becomes its status, with the errorx code and the message; any other error is logged and answered with `Internal` ("internal error"), so the caller never sees its details |
 | 5 | protovalidate | A request that breaks its [protovalidate](https://github.com/bufbuild/protovalidate) rules is answered with `InvalidArgument` before the handler runs |

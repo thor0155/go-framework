@@ -36,6 +36,34 @@ func CreateTable(tx *gorm.DB, table string) error {
 	return errors.WithStack(tx.Exec(ddl).Error)
 }
 
+// AddHeaders upgrades an outbox table to schema version 2: the headers
+// column, where Add keeps the trace context of the change that wrote a
+// message (see the package documentation). Call it from a migration of its
+// own, after the one that created the table, or right after CreateTable in
+// a new service:
+//
+//	Migrate:  func(tx *gorm.DB) error { return outbox.AddHeaders(tx, outbox.DefaultTable) },
+//	Rollback: func(tx *gorm.DB) error { return outbox.DropHeaders(tx, outbox.DefaultTable) },
+//
+// A process that runs before the migration keeps working without the column,
+// and one that started before it finds the column after a restart.
+func AddHeaders(tx *gorm.DB, table string) error {
+	if table == "" {
+		table = DefaultTable
+	}
+	q := tx.Statement.Quote
+	return errors.WithStack(tx.Exec("ALTER TABLE " + q(table) + " ADD COLUMN headers BLOB NULL AFTER payload").Error)
+}
+
+// DropHeaders takes an outbox table back to schema version 1.
+func DropHeaders(tx *gorm.DB, table string) error {
+	if table == "" {
+		table = DefaultTable
+	}
+	q := tx.Statement.Quote
+	return errors.WithStack(tx.Exec("ALTER TABLE " + q(table) + " DROP COLUMN headers").Error)
+}
+
 // DropTable drops an outbox table created by CreateTable.
 func DropTable(tx *gorm.DB, table string) error {
 	if table == "" {

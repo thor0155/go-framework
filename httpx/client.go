@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Client calls another service's JSON API whose answers use this package's
@@ -20,6 +21,9 @@ import (
 // apply the call, and retrying the same call gets the same answer) or an
 // unknown outcome (network error, timeout, 5xx): the call may or may not have
 // been applied, so the caller retries it idempotently or compensates.
+//
+// Each call is a client span named "<METHOD> <URL path>" that carries the
+// caller's trace to the server in a traceparent header (package tracing).
 type Client struct {
 	baseURL string
 	header  http.Header
@@ -39,7 +43,8 @@ func WithInternalToken(token string) ClientOption {
 }
 
 // WithHTTPClient replaces the http.Client (its Timeout replaces the timeout
-// given to NewClient).
+// given to NewClient). NewClient uses a copy whose transport also records
+// the spans.
 func WithHTTPClient(h *http.Client) ClientOption {
 	return func(c *Client) { c.http = h }
 }
@@ -54,6 +59,15 @@ func NewClient(baseURL string, timeout time.Duration, opts ...ClientOption) *Cli
 	for _, o := range opts {
 		o(c)
 	}
+	traced := *c.http
+	base := traced.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	traced.Transport = otelhttp.NewTransport(base, otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+		return r.Method + " " + r.URL.Path
+	}))
+	c.http = &traced
 	return c
 }
 

@@ -68,11 +68,26 @@ components:
 
 服務只負責發布與訂閱，從不建立或修改 JetStream stream。stream 定義在程式之外：Compose 上由 init job 套用 `nats stream add --config` 格式的檔案，Kubernetes 上則是 NACK 的 `Stream` 資源。這樣在滾動更新時，兩個版本的副本不會互相改寫 stream，服務的 NATS 帳號也不需要 stream 的管理權限。
 
+## 跨訊息的 trace
+
+訊息在 header 帶著發布者的 trace（W3C `traceparent`），讓消費端的 span 加入同一條 trace（[tracing](../tracing/README.zh-TW.md#跨-nats-的訊息)）：
+
+```go
+func (c *Consumer) handle(msg jetstream.Msg) {
+	ctx, span := mq.StartConsume(c.ctx, msg) // "process <subject>"，發布端的子 span
+	defer span.End()
+	...
+}
+```
+
+`outbox.JetStreamHandler` 就是這樣發布的。自己發布時，用 `StartPublish` 開始 producer span，再用 `InjectTrace` 把它的 context 寫進訊息；`ExtractTrace` 可從任何 header 讀出。
+
 ## API
 
 | 名稱 | 用途 |
 |---|---|
 | `ProvideSet`、`Objects` | wire set，以及交給生命週期的 component |
+| `StartConsume`、`StartPublish`、`InjectTrace`、`ExtractTrace` | 上面所說跨訊息的 trace |
 | `NatsMQ` | `Conn()` 是 `*nats.Conn`；`JetStream()` 是它的 JetStream context（`Init` 之前或未啟用時都是 nil） |
 | `NatsConfig`、`NewNatsConfig` | 上面的設定 |
 | `Phase` | component 所在的生命週期階段（1） |

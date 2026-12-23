@@ -1,6 +1,6 @@
 # go-framework
 
-Building blocks for Go backend services: an application lifecycle, configuration, data stores, an HTTP server and conventions, a gRPC server and conventions, authentication, security primitives and a realtime messaging framework. Packages are wired together with [Wire](https://github.com/google/wire).
+Building blocks for Go backend services: an application lifecycle, configuration, data stores, an HTTP server and conventions, a gRPC server and conventions, metrics and traces, authentication, security primitives and a realtime messaging framework. Packages are wired together with [Wire](https://github.com/google/wire).
 
 ```bash
 go get github.com/thor0155/go-framework@latest
@@ -25,6 +25,7 @@ Requires Go 1.27.5+.
 | `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (metrics, logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown ([README](grpcserver/README.md)) |
 | `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle; `WithMetrics` counts its calls ([README](grpcx/README.md)) |
 | `metrics` | A process's Prometheus metrics as one object, `Registry` (wire: `metrics.ProvideSet`), which the application extends with metrics of its own: gRPC server and client calls by method and code with their time ([go-grpc-middleware's provider](https://github.com/grpc-ecosystem/go-grpc-middleware/tree/main/providers/prometheus)), HTTP requests by method, route pattern and status, started and finished, with their time and body sizes, the Go runtime and the process; `httpserver` serves them at `/metrics` ([README](metrics/README.md)) |
+| `tracing` | OpenTelemetry traces sent over OTLP (to Grafana Tempo, say) as a lifecycle component (wire: `tracing.ProvideSet`): `httpserver`, `grpcserver`, `grpcx`, `httpx`, the realtime message types named with `Router.Trace`, MySQL and Redis (`db`), the outbox's publishes and `mq.StartConsume` make the spans and carry the trace from service to service; the framework's log lines carry its `trace_id`; background work starts no trace; `tracingtest` records spans in tests ([README](tracing/README.md)) |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
 | `security` | Password hashing, TOTP, secret encryption, random tokens, secret files |

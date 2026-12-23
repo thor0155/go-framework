@@ -61,7 +61,7 @@ func TestWebTransportEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	d := wt.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}}}
+	d := wt.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}}}
 	var sess *wt.Session
 	require.Eventually(t, func() bool { // the listener starts asynchronously
 		_, sess, err = d.Dial(ctx, fmt.Sprintf("https://127.0.0.1:%d/webtransport", port), nil)
@@ -176,7 +176,7 @@ func TestWebTransportDatagram(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	d := wt.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}}}
+	d := wt.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}}}
 	var sess *wt.Session
 	require.Eventually(t, func() bool {
 		_, sess, err = d.Dial(ctx, fmt.Sprintf("https://127.0.0.1:%d/webtransport", port), nil)
@@ -239,7 +239,7 @@ func TestWebTransportRejectedCloseCode(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	d := wt.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}}}
+	d := wt.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}}}
 	var sess *wt.Session
 	require.Eventually(t, func() bool {
 		_, sess, err = d.Dial(ctx, fmt.Sprintf("https://127.0.0.1:%d/webtransport", port), nil)

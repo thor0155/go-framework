@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/XSAM/otelsql"
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/config"
 	"github.com/thor0155/go-framework/obj"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -61,11 +63,25 @@ func (s *mysqlDB) Init() (err error) {
 	s.logger.Sugar().Debugf("dsn: %s", strings.Replace(dsn, ":"+password+"@", ":***@", 1))
 
 	// refer https://github.com/go-sql-driver/mysql#dsn-data-source-name for details
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+	//
+	// Each statement, transaction begin, commit and rollback is a client span
+	// in the trace of the context it runs in (gorm's WithContext; package
+	// tracing): the SQL is recorded, with ? for the values, never the values.
+	// Opening connections, preparing statements and reading rows get none.
+	sqlDB, err := otelsql.Open("mysql", dsn,
+		otelsql.WithAttributes(semconv.DBSystemNameMySQL),
+		otelsql.WithSpanOptions(otelsql.SpanOptions{
+			OmitConnResetSession: true, OmitConnPrepare: true, OmitRows: true, OmitConnectorConnect: true,
+		}))
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB}), &gorm.Config{
 		// SkipDefaultTransaction: true,
 		PrepareStmt: true,
 	})
 	if err != nil {
+		_ = sqlDB.Close()
 		return errors.WithStack(err)
 	}
 	if config.IsDebugging() || s.cfg.Debug {

@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/thor0155/go-framework/mq"
+	otelcodes "go.opentelemetry.io/otel/codes"
 )
 
 // Handler processes pending messages for a Worker.
@@ -42,6 +44,10 @@ func (f HandlerFunc) Handle(ctx context.Context, msgs []*Message) (int, error) {
 // published again after a crash (stored, but not yet marked done) is dropped
 // by the stream within its duplicate window. Give every outbox table that
 // publishes to the same stream its own prefix, e.g. "game".
+//
+// A message written in a trace is published in a producer span of that trace
+// ("send <topic>", mq.StartPublish), and carries its context in the NATS
+// header for the consumer (mq.StartConsume).
 func JetStreamHandler(m mq.NatsMQ, msgIDPrefix string, timeout time.Duration) Handler {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -52,13 +58,19 @@ func JetStreamHandler(m mq.NatsMQ, msgIDPrefix string, timeout time.Duration) Ha
 			return 0, errors.New("outbox: nats not connected")
 		}
 		for i, msg := range msgs {
-			pctx, cancel := context.WithTimeout(ctx, timeout)
-			_, err := js.Publish(pctx, msg.Topic, msg.Payload,
-				jetstream.WithMsgID(msgIDPrefix+"-"+strconv.FormatUint(msg.ID, 10)))
+			sctx, span := mq.StartPublish(msg.TraceContext(ctx), msg.Topic)
+			nm := &nats.Msg{Subject: msg.Topic, Data: msg.Payload, Header: nats.Header{}}
+			mq.InjectTrace(sctx, nm.Header)
+			pctx, cancel := context.WithTimeout(sctx, timeout)
+			_, err := js.PublishMsg(pctx, nm, jetstream.WithMsgID(msgIDPrefix+"-"+strconv.FormatUint(msg.ID, 10)))
 			cancel()
 			if err != nil {
+				span.RecordError(err)
+				span.SetStatus(otelcodes.Error, err.Error())
+				span.End()
 				return i, errors.Wrapf(err, "outbox: publish %s", msg.Topic)
 			}
+			span.End()
 		}
 		return len(msgs), nil
 	})
