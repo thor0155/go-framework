@@ -62,6 +62,7 @@ components:
     active: ${TRACING_ACTIVE:false}
     serviceName: game
     endpoint: ${TRACING_ENDPOINT:tempo.monitoring.svc:4317}
+    protocol: ${TRACING_PROTOCOL:grpc}
     insecure: true
     sampleRatio: ${TRACING_SAMPLE_RATIO:1}
 ```
@@ -71,12 +72,17 @@ components:
 | `active` | Trace: record and send spans, and pass the trace context on. False by default |
 | `serviceName` | `service.name` of every span; required when active |
 | `serviceVersion`, `environment` | `service.version`, `deployment.environment.name`; unset, the build's version and environment name (`config.GetBuildVersion`, `config.GetEnvName`, set with `-ldflags`) |
-| `endpoint` | The OTLP gRPC receiver, `host:port`; required when active. The exporter connects when it first sends: a receiver that is down loses spans, never requests |
+| `protocol` | `grpc` (OTLP/gRPC, the receiver's port 4317) or `http` (OTLP/HTTP with protobuf, port 4318, path `/v1/traces`); `grpc` when unset |
+| `endpoint` | The OTLP receiver, `host:port`: Tempo, or a collector ([below](#tempo-or-a-collector)); required when active. The exporter connects when it first sends: a receiver that is down loses spans, never requests |
 | `insecure` | Without TLS, inside the cluster network |
 | `sampleRatio` | Share of new traces recorded, 0 to 1; 0 or unset means 1 |
 | `exportTimeout` | Bound of one export; 10s when unset |
 
-The `OTEL_RESOURCE_ATTRIBUTES` variable adds to the resource, for example the pod's name from the manifest: `k8s.pod.name=$(POD_NAME)`.
+The `OTEL_RESOURCE_ATTRIBUTES` variable adds to the resource, for example the pod's name from the manifest: `k8s.pod.name=$(POD_NAME)`. The exporter also reads the standard `OTEL_EXPORTER_OTLP_*` variables the configuration leaves unset, such as `OTEL_EXPORTER_OTLP_HEADERS` for a receiver that wants an API key.
+
+### Tempo or a collector
+
+Spans go out in OTLP, OpenTelemetry's standard protocol, which every receiver takes alike: Tempo, Jaeger, an OpenTelemetry Collector (Grafana Alloy is one), or a vendor's agent. Sending straight to Tempo or through a collector is therefore only a matter of `endpoint`; the service does not know which it reaches. A collector is worth it to send to several backends or one that does not take OTLP, to drop or mask attributes, to sample whole traces once they end (tail sampling), or to queue while the backend is down.
 
 ## What is traced where
 

@@ -2,6 +2,9 @@ package tracing
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,6 +78,7 @@ func TestConfigDefaults(t *testing.T) {
 	c := Config{}
 	c.ApplyDefaults()
 	assert.Equal(t, 1.0, c.SampleRatio)
+	assert.Equal(t, ProtocolGRPC, c.Protocol)
 	assert.NotZero(t, c.ExportTimeout)
 	assert.Equal(t, config.GetBuildVersion(), c.ServiceVersion)
 	assert.Equal(t, string(config.GetEnvName()), c.Environment)
@@ -106,4 +110,41 @@ func TestInitAndClose(t *testing.T) {
 	defer cancel()
 	_ = tr.Close(ctx)
 	assert.NoError(t, New(cfg, zap.NewNop()).Close(context.Background()), "closing one never initialised")
+}
+
+func TestUnknownProtocol(t *testing.T) {
+	cfg := &Config{Active: true, ServiceName: "svc", Endpoint: "tempo:4317", Protocol: "udp"}
+	cfg.ApplyDefaults()
+	assert.ErrorContains(t, New(cfg, zap.NewNop()).Init(), `unknown protocol "udp"`)
+}
+
+// Over OTLP/HTTP the spans go to /v1/traces of the endpoint, as protobuf.
+func TestHTTPProtocolSendsTheSpans(t *testing.T) {
+	got := make(chan *http.Request, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case got <- r:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+	}))
+	defer srv.Close()
+
+	cfg := &Config{Active: true, ServiceName: "svc", Endpoint: strings.TrimPrefix(srv.URL, "http://"),
+		Insecure: true, Protocol: ProtocolHTTP}
+	cfg.ApplyDefaults()
+	tr := New(cfg, zap.NewNop())
+	require.NoError(t, tr.Init())
+	_, span := tr.tp.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+	span.End()
+	require.NoError(t, tr.Close(context.Background()), "sends the batch")
+
+	select {
+	case r := <-got:
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/v1/traces", r.URL.Path)
+		assert.Equal(t, "application/x-protobuf", r.Header.Get("Content-Type"))
+	default:
+		t.Fatal("no export reached the receiver")
+	}
 }

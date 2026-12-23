@@ -62,6 +62,7 @@ components:
     active: ${TRACING_ACTIVE:false}
     serviceName: game
     endpoint: ${TRACING_ENDPOINT:tempo.monitoring.svc:4317}
+    protocol: ${TRACING_PROTOCOL:grpc}
     insecure: true
     sampleRatio: ${TRACING_SAMPLE_RATIO:1}
 ```
@@ -71,12 +72,17 @@ components:
 | `active` | 啟用 tracing：記錄並送出 span，並傳遞 trace context。預設 false |
 | `serviceName` | 每個 span 的 `service.name`；啟用時必填 |
 | `serviceVersion`、`environment` | `service.version`、`deployment.environment.name`；未設定時使用 build 的版本與環境名稱（`config.GetBuildVersion`、`config.GetEnvName`，以 `-ldflags` 設定） |
-| `endpoint` | OTLP gRPC 接收端，`host:port`；啟用時必填。exporter 第一次送出時才連線：接收端掛掉只會遺失 span，不會影響請求 |
+| `protocol` | `grpc`（OTLP/gRPC，接收端的 port 4317）或 `http`（OTLP/HTTP，protobuf，port 4318，路徑 `/v1/traces`）；未設定時為 `grpc` |
+| `endpoint` | OTLP 接收端，`host:port`：Tempo，或 collector（[見下方](#tempo-或-collector)）；啟用時必填。exporter 第一次送出時才連線：接收端掛掉只會遺失 span，不會影響請求 |
 | `insecure` | 不使用 TLS，限叢集內網路 |
 | `sampleRatio` | 新 trace 被記錄的比例，0 到 1；0 或未設定等於 1 |
 | `exportTimeout` | 一次匯出的時間上限；未設定為 10s |
 
-環境變數 `OTEL_RESOURCE_ATTRIBUTES` 會加進 resource，例如由 manifest 帶入 pod 名稱：`k8s.pod.name=$(POD_NAME)`。
+環境變數 `OTEL_RESOURCE_ATTRIBUTES` 會加進 resource，例如由 manifest 帶入 pod 名稱：`k8s.pod.name=$(POD_NAME)`。設定中沒有指定的部分，exporter 也會讀取標準的 `OTEL_EXPORTER_OTLP_*` 環境變數，例如接收端要求 API key 時用的 `OTEL_EXPORTER_OTLP_HEADERS`。
+
+### Tempo 或 collector
+
+span 以 OTLP（OpenTelemetry 的標準協定）送出，每種接收端收的都一樣：Tempo、Jaeger、OpenTelemetry Collector（Grafana Alloy 就是其中一種），或廠商的 agent。所以直接送到 Tempo 或經過 collector，差別只在 `endpoint`，服務本身並不知道對面是哪一種。需要同時送到多個後端或不支援 OTLP 的後端、刪除或遮蔽 attribute、在整條 trace 結束後才決定是否保留（tail sampling），或後端掛掉時先排隊，才值得加上 collector。
 
 ## 哪裡會產生 span
 

@@ -11,7 +11,6 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/obj"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -88,13 +87,9 @@ func (t *Tracing) Init() error {
 	if cfg.Endpoint == "" {
 		return errors.New("tracing: endpoint is empty")
 	}
-	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(cfg.Endpoint), otlptracegrpc.WithTimeout(cfg.ExportTimeout)}
-	if cfg.Insecure {
-		opts = append(opts, otlptracegrpc.WithInsecure())
-	}
-	exp, err := otlptracegrpc.New(context.Background(), opts...)
+	exp, err := newExporter(cfg)
 	if err != nil {
-		return errors.Wrap(err, "tracing: exporter")
+		return err
 	}
 	res, err := newResource(cfg)
 	if err != nil {
@@ -109,7 +104,8 @@ func (t *Tracing) Init() error {
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 		t.logger.Warn("opentelemetry", zap.Error(err))
 	}))
-	t.logger.Info("tracing started", zap.String("endpoint", cfg.Endpoint), zap.String("service", cfg.ServiceName),
+	t.logger.Info("tracing started", zap.String("endpoint", cfg.Endpoint), zap.String("protocol", cfg.Protocol),
+		zap.String("service", cfg.ServiceName),
 		zap.Float64("sampleRatio", cfg.SampleRatio))
 	return nil
 }

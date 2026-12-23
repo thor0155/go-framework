@@ -9,6 +9,12 @@ import (
 // ConfigKey is where the tracing configuration lives.
 const ConfigKey = "components.tracing"
 
+// The protocols spans are sent with (Config.Protocol).
+const (
+	ProtocolGRPC = "grpc"
+	ProtocolHTTP = "http"
+)
+
 // Config is the tracing configuration. Inactive (the default), the process
 // has no tracing at all: no instrumentation, no span, no trace context
 // passed on (see Enabled).
@@ -23,8 +29,13 @@ type Config struct {
 	// Environment is the deployment.environment.name, e.g. "local"; empty
 	// means the build's environment name (config.GetEnvName).
 	Environment string `mapstructure:"environment"`
-	// Endpoint is the OTLP gRPC receiver, host:port, e.g.
-	// "tempo.monitoring.svc:4317". Required when active.
+	// Protocol is how spans are sent: "grpc" (OTLP/gRPC, the receiver's port
+	// 4317) or "http" (OTLP/HTTP with protobuf, port 4318, path /v1/traces).
+	// Empty means "grpc". A collector and Tempo take both alike.
+	Protocol string `mapstructure:"protocol"`
+	// Endpoint is the OTLP receiver, host:port: Tempo itself (e.g.
+	// "tempo.monitoring.svc:4317") or an OpenTelemetry Collector that sends
+	// on. Required when active.
 	Endpoint string `mapstructure:"endpoint"`
 	// Insecure sends without TLS, inside the cluster network.
 	Insecure bool `mapstructure:"insecure"`
@@ -40,6 +51,9 @@ type Config struct {
 func (c *Config) ApplyDefaults() {
 	if c.SampleRatio <= 0 || c.SampleRatio > 1 {
 		c.SampleRatio = 1
+	}
+	if c.Protocol == "" {
+		c.Protocol = ProtocolGRPC
 	}
 	if c.ExportTimeout <= 0 {
 		c.ExportTimeout = 10 * time.Second
