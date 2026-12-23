@@ -85,3 +85,19 @@ func TestUntracedMessagesGetNoSpan(t *testing.T) {
 		assert.NotContains(t, s.Name(), "realtime", s.Name())
 	}
 }
+
+// With tracing off, a type Router.Trace names gets no span.
+func TestTracedMessageUntracedWhenTracingIsOff(t *testing.T) {
+	rec := tracingtest.Recorder()
+	tracingtest.Disabled(t)
+	before := len(rec.Ended())
+	h := tracedHandlers{spans: make(chan trace.SpanContext, 1)}
+	nodes := newCluster(t, 1, h)
+	c, _ := login(t, nodes[0], "u1", false)
+
+	c.primary.send(reqTraced, "hi")
+	assert.Equal(t, respEcho, c.primary.recv(t).Type)
+	assert.False(t, (<-h.spans).IsValid(), "handlers run in no span")
+	time.Sleep(50 * time.Millisecond)
+	assert.Len(t, rec.Ended(), before)
+}

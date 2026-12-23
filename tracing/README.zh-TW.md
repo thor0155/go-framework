@@ -4,7 +4,7 @@
 
 `tracing` 把服務的 span 送到 OpenTelemetry（OTLP）的接收端，例如 Grafana Tempo。span 是處理一件事的其中一步，例如一個請求、一次呼叫、一條 SQL 或一次發佈，記錄它的開始時間、耗時與結果。同一個請求在各服務留下的 span 共用一個 trace id，合起來就是它的 trace。
 
-span 由框架的 server 與 client 產生：使用它們的服務只要加入 `tracing.ProvideSet` 與設定即可。它們記錄到 OpenTelemetry 的全域物件，由本套件設定。未啟用時，服務不記錄任何 span，但仍會把收到的 trace context 傳下去。
+span 由框架的 server 與 client 產生：使用它們的服務只要加入 `tracing.ProvideSet` 與設定即可。它們記錄到 OpenTelemetry 的全域物件，由本套件設定。tracing 預設關閉：此時框架完全不裝 OpenTelemetry 的 instrumentation，服務既不記錄 span，也不傳遞 trace context（[預設關閉](#預設關閉)）。
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,19 @@ wire.Build(
 func provideObjects(..., tr tracing.Objects) obj.Objects { ... append(results, tr...) ... }
 ```
 
-`tracing.New` 建立時就會設定 propagator（W3C Trace Context 與 Baggage），不論設定為何。`Init`（phase 2，在資料庫與 queue 之前）設定 tracer provider；`Close`（在它們之後）把還在緩衝區的 span 送出。沒有建立它的服務不記錄也不傳遞任何東西。
+啟用時，`Init`（phase 2，在資料庫與 queue 之前）設定 tracer provider 與 propagator（W3C Trace Context 與 Baggage），並開啟 tracing（`tracing.Enabled`）；`Close`（在它們之後）把還在緩衝區的 span 送出。
+
+### 預設關閉
+
+未啟用時，生命週期不會初始化這個元件，`tracing.Enabled()` 一直是 false，框架完全略過 OpenTelemetry：
+
+| 位置 | 關閉時 |
+|---|---|
+| `db` | MySQL 用原本的 driver 開啟，不經過 otelsql；Redis 不掛 redisotel 的 hook |
+| `httpserver`、`httpx`、`grpcserver`、`grpcx` | OpenTelemetry 的 middleware、transport 與 stats handler 雖然裝著，但直接跳過，每個請求或呼叫只多一次 atomic 讀取：server 與 client 在生命週期初始化 tracing 之前就建立了，所以改成每次呼叫時判斷 |
+| `realtime`、`mq`、`outbox` | 不產生 span；不從 header 與 outbox 資料列讀取或寫入 trace context |
+
+所以沒有接收端的服務不必為 tracing 付出成本；要開啟只需改設定（`active: true`），不用重新編譯。完全沒有建立這個元件的服務，等同未啟用。
 
 ## 設定
 
@@ -56,7 +68,7 @@ components:
 
 | 鍵 | 意義 |
 |---|---|
-| `active` | 記錄並送出 span |
+| `active` | 啟用 tracing：記錄並送出 span，並傳遞 trace context。預設 false |
 | `serviceName` | 每個 span 的 `service.name`；啟用時必填 |
 | `serviceVersion`、`environment` | `service.version`、`deployment.environment.name`；未設定時使用 build 的版本與環境名稱（`config.GetBuildVersion`、`config.GetEnvName`，以 `-ldflags` 設定） |
 | `endpoint` | OTLP gRPC 接收端，`host:port`；啟用時必填。exporter 第一次送出時才連線：接收端掛掉只會遺失 span，不會影響請求 |
@@ -75,7 +87,7 @@ components:
 | `grpcx.Dial` | 每次呼叫；在 metadata 帶上 trace | 同上 | client |
 | `httpx.Client` | 每次呼叫；送出 `traceparent` header | `POST /api/platform/v1/...` | client |
 | `realtime` | 以 `Router.Trace` 指名的訊息類型，每則訊息一個 | `realtime SpinRequest` | server |
-| `db`（MySQL） | 每條 SQL、交易的開始、commit 與 rollback，使用 gorm `WithContext` 的 context | `sql.conn.exec`、`sql.stmt.query`、`sql.conn.begin_tx`、`sql.tx.commit` 等 | client |
+| `db`（MySQL） | 每條 SQL、交易的開始、commit 與 rollback，使用 gorm `WithContext` 的 context | `sql.stmt.exec`、`sql.stmt.query`（gorm 會 prepare 語句）、`sql.conn.begin_tx`、`sql.tx.commit` 等 | client |
 | `db`（Redis） | 每個指令與 pipeline | `get`、`set`、`pipeline …` | client |
 | `outbox.JetStreamHandler` | 在 trace 中寫入的訊息，每次發佈一個 | `send <topic>` | producer |
 | `mq.StartConsume` | 處理一則 JetStream 訊息，是發佈端 span 的子 span | `process <subject>` | consumer |
@@ -128,7 +140,7 @@ func (c *Consumer) handle(msg jetstream.Msg) {
 
 ## 測試
 
-`tracingtest.Recorder()` 在每個測試執行檔中只設定一次 tracer provider，記錄正式環境的 sampler 會保留的 span，並回傳 recorder；`tracingtest.Ended(name)` 回傳指定名稱、已結束的 span。只設定一次的原因：各套件的 tracer 會一直使用第一次設定的 provider。
+`tracingtest.Recorder()` 在每個測試執行檔中只裝一次 tracer provider，記錄正式環境的 sampler 會保留的 span，開啟 tracing，並回傳 recorder；`tracingtest.Ended(name)` 回傳指定名稱、已結束的 span。只設定一次的原因：各套件的 tracer 會一直使用第一次設定的 provider。`tracingtest.Disabled(t)` 在單一測試中關閉 tracing，用來檢查未追蹤的路徑。
 
 ```go
 func TestCallCarriesTheTrace(t *testing.T) {
@@ -144,12 +156,15 @@ func TestCallCarriesTheTrace(t *testing.T) {
 |---|---|
 | `ProvideSet` | wire：`ProvideConfig`、`New`、`ProvideObjects` |
 | `Config`、`ProvideConfig` | `components.tracing` 的設定 |
-| `New(cfg, logger)` | 設定 propagator；lifecycle 元件 |
-| `Tracing.Init`、`Tracing.Close` | 設定 tracer provider；送出最後的 span |
+| `New(cfg, logger)` | lifecycle 元件 |
+| `Tracing.Init`、`Tracing.Close` | 裝上會匯出的 tracer provider；送出最後的 span |
+| `Enabled()` | 這個程序是否啟用 tracing；框架的 instrumentation 依它判斷 |
+| `Install(tp)`、`SetEnabled(on)` | 裝上 tracer provider 與 propagator 並開啟 tracing（`Init` 做的事）；開啟或關閉 |
+| `StatsHandler(h)` | gRPC stats handler，只在 `Enabled` 時交給 h |
 | `Sampler(ratio)` | `Init` 使用的 sampler |
 | `LogFields(ctx)`、`TraceID(ctx)` | ctx 中已記錄 span 的 `trace_id` 與 `span_id` |
 | `TraceIDKey`、`SpanIDKey` | `trace_id`、`span_id` |
-| `tracingtest.Recorder`、`tracingtest.Ended` | 測試中的 span |
+| `tracingtest.Recorder`、`tracingtest.Ended`、`tracingtest.Disabled` | 測試中的 span；在單一測試中關閉 tracing |
 
 ## 未涵蓋
 

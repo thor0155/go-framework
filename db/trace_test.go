@@ -125,3 +125,25 @@ func TestRedisCommandsJoinTheTrace(t *testing.T) {
 		assert.NotContains(t, a.Value.Emit(), "secret-value", "never the values: %s", a.Key)
 	}
 }
+
+// With tracing off, as in a process whose tracing is inactive, the database
+// is opened with the plain driver: no span, even inside a trace.
+func TestMySQLAndRedisUntracedWhenTracingIsOff(t *testing.T) {
+	tracingtest.Recorder()
+	tracingtest.Disabled(t)
+	m := mysqlComponent(t)
+	addr := redisEnv.Client(t).(*redis.Client).Options().Addr
+	cfg := &db.RedisConfig{Active: true, Endpoints: []string{addr}}
+	cfg.ApplyDefaults()
+	r := db.NewRedisDB(cfg, zap.NewNop())
+	require.NoError(t, r.Init())
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+
+	ctx, req := otel.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+	require.NoError(t, m.Client().WithContext(ctx).Exec("SELECT 1").Error)
+	require.NoError(t, r.Client().Set(ctx, "trace-test-off", "v", 0).Err())
+	req.End()
+	for _, s := range spansOf(req.SpanContext().TraceID()) {
+		assert.Equal(t, "request", s.Name(), "only the test's own span")
+	}
+}

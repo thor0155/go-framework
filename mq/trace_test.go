@@ -43,3 +43,20 @@ func TestStartPublishIsAProducerSpanInTheTrace(t *testing.T) {
 		assert.Equal(t, req.SpanContext().TraceID(), got[0].SpanContext().TraceID())
 	}
 }
+
+// With tracing off, nothing goes into the header and no span starts.
+func TestUntracedWhenTracingIsOff(t *testing.T) {
+	rec := tracingtest.Recorder()
+	ctx, req := tracer.Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+	defer req.End()
+	tracingtest.Disabled(t)
+	before := len(rec.Ended())
+
+	h := nats.Header{}
+	InjectTrace(ctx, h)
+	assert.Empty(t, h)
+	pctx, span := StartPublish(ctx, "orders.created")
+	span.End()
+	assert.Equal(t, ctx, pctx)
+	assert.Len(t, rec.Ended(), before)
+}

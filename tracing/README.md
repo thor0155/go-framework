@@ -4,7 +4,7 @@
 
 `tracing` sends a service's spans to an OpenTelemetry (OTLP) receiver such as Grafana Tempo. A span is one step of handling something, such as a request, a call, a statement or a publish, with its start, its duration and its result. The spans of one request, across every service it reaches, share a trace id and form its trace.
 
-The framework's servers and clients make the spans: a service built on them only adds `tracing.ProvideSet` and its configuration. They record into the OpenTelemetry globals, which this package sets. Inactive, a service records nothing but still passes on the trace context it receives.
+The framework's servers and clients make the spans: a service built on them only adds `tracing.ProvideSet` and its configuration. They record into the OpenTelemetry globals, which this package sets. Tracing is off by default: then the framework installs no OpenTelemetry instrumentation at all, and a service neither records spans nor passes a trace context on ([Off by default](#off-by-default)).
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,19 @@ wire.Build(
 func provideObjects(..., tr tracing.Objects) obj.Objects { ... append(results, tr...) ... }
 ```
 
-`tracing.New` sets the propagator (W3C Trace Context and Baggage) when it is built, whatever the configuration. `Init` (phase 2, before the databases and queues) sets the tracer provider; `Close` (after them) sends the spans still buffered. A service that does not build it records nothing and passes nothing on.
+Active, `Init` (phase 2, before the databases and queues) sets the tracer provider and the propagator (W3C Trace Context and Baggage) and turns tracing on (`tracing.Enabled`); `Close` (after them) sends the spans still buffered.
+
+### Off by default
+
+Inactive, the lifecycle never initializes the component, `tracing.Enabled()` stays false, and the framework skips OpenTelemetry altogether:
+
+| Where | Off |
+|---|---|
+| `db` | MySQL is opened with the plain driver, without otelsql; Redis without redisotel's hooks |
+| `httpserver`, `httpx`, `grpcserver`, `grpcx` | Their OpenTelemetry middleware, transport and stats handler are in place but step aside, one atomic load per request or call: servers and clients are built before the lifecycle initializes tracing, so the choice is made per call |
+| `realtime`, `mq`, `outbox` | No span; no trace context read from or written into headers and outbox rows |
+
+So a service without a receiver pays nothing for tracing, and turning it on is a configuration change (`active: true`), with no rebuild. A service that does not build the component at all is the same as an inactive one.
 
 ## Configuration
 
@@ -56,7 +68,7 @@ components:
 
 | Key | Meaning |
 |---|---|
-| `active` | Record and send spans |
+| `active` | Trace: record and send spans, and pass the trace context on. False by default |
 | `serviceName` | `service.name` of every span; required when active |
 | `serviceVersion`, `environment` | `service.version`, `deployment.environment.name`; unset, the build's version and environment name (`config.GetBuildVersion`, `config.GetEnvName`, set with `-ldflags`) |
 | `endpoint` | The OTLP gRPC receiver, `host:port`; required when active. The exporter connects when it first sends: a receiver that is down loses spans, never requests |
@@ -75,7 +87,7 @@ The `OTEL_RESOURCE_ATTRIBUTES` variable adds to the resource, for example the po
 | `grpcx.Dial` | Each call; sends the trace in the metadata | the same | client |
 | `httpx.Client` | Each call; sends the `traceparent` header | `POST /api/platform/v1/...` | client |
 | `realtime` | Each message of a type named with `Router.Trace` | `realtime SpinRequest` | server |
-| `db` (MySQL) | Each statement, transaction begin, commit and rollback, in gorm's `WithContext` context | `sql.conn.exec`, `sql.stmt.query`, `sql.conn.begin_tx`, `sql.tx.commit`, … | client |
+| `db` (MySQL) | Each statement, transaction begin, commit and rollback, in gorm's `WithContext` context | `sql.stmt.exec`, `sql.stmt.query` (gorm prepares its statements), `sql.conn.begin_tx`, `sql.tx.commit`, … | client |
 | `db` (Redis) | Each command and pipeline | `get`, `set`, `pipeline …` | client |
 | `outbox.JetStreamHandler` | Each publish of a message written in a trace | `send <topic>` | producer |
 | `mq.StartConsume` | The handling of a JetStream message, a child of its publish | `process <subject>` | consumer |
@@ -128,7 +140,7 @@ func (c *Consumer) handle(msg jetstream.Msg) {
 
 ## In tests
 
-`tracingtest.Recorder()` sets, once per test binary, a tracer provider that records the spans the production sampler keeps, and returns the recorder; `tracingtest.Ended(name)` returns the ended spans of a name. Once only: the packages' tracers keep the first provider set.
+`tracingtest.Recorder()` installs, once per test binary, a tracer provider that records the spans the production sampler keeps, turns tracing on, and returns the recorder; `tracingtest.Ended(name)` returns the ended spans of a name. Once only: the packages' tracers keep the first provider set. `tracingtest.Disabled(t)` turns tracing off for one test, to check the untraced path.
 
 ```go
 func TestCallCarriesTheTrace(t *testing.T) {
@@ -144,12 +156,15 @@ func TestCallCarriesTheTrace(t *testing.T) {
 |---|---|
 | `ProvideSet` | wire: `ProvideConfig`, `New`, `ProvideObjects` |
 | `Config`, `ProvideConfig` | The configuration at `components.tracing` |
-| `New(cfg, logger)` | Sets the propagator; the lifecycle component |
-| `Tracing.Init`, `Tracing.Close` | Sets the tracer provider; sends the last spans |
+| `New(cfg, logger)` | The lifecycle component |
+| `Tracing.Init`, `Tracing.Close` | Installs the exporting tracer provider; sends the last spans |
+| `Enabled()` | Whether the process traces; what the framework's instrumentation checks |
+| `Install(tp)`, `SetEnabled(on)` | Installs a tracer provider and the propagator and turns tracing on (what `Init` does); turns it on or off |
+| `StatsHandler(h)` | A gRPC stats handler that hands over to h only while `Enabled` |
 | `Sampler(ratio)` | The sampler `Init` uses |
 | `LogFields(ctx)`, `TraceID(ctx)` | The `trace_id` and `span_id` of ctx's recorded span |
 | `TraceIDKey`, `SpanIDKey` | `trace_id`, `span_id` |
-| `tracingtest.Recorder`, `tracingtest.Ended` | Spans in tests |
+| `tracingtest.Recorder`, `tracingtest.Ended`, `tracingtest.Disabled` | Spans in tests; tracing off for a test |
 
 ## Not covered
 

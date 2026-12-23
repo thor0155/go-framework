@@ -6,6 +6,7 @@ package tracing
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/wire"
@@ -51,12 +52,36 @@ var (
 	_ obj.Phaseable = (*Tracing)(nil)
 )
 
-// New sets the global propagator to W3C Trace Context and Baggage, active or
-// not, so the framework's servers and clients pass the trace context of a
-// request or message on even where this process records no span.
+// New returns the component. Inactive, the lifecycle never initializes it,
+// and the process has no tracing at all (see Enabled).
 func New(cfg *Config, logger *zap.Logger) *Tracing {
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	return &Tracing{cfg: cfg, logger: logger.Named(Name)}
+}
+
+var enabled atomic.Bool
+
+// Enabled reports whether this process traces: true once Init (or Install)
+// has run. Until then, and for good in a process whose tracing is inactive,
+// the framework's servers and clients skip OpenTelemetry altogether: MySQL
+// and Redis are opened without instrumentation, and the HTTP and gRPC
+// servers and clients, realtime, mq and outbox neither record spans nor read
+// or pass on a trace context. Tracing is initialized before the other
+// components (Phase), so it is set before they open their connections and
+// before any request.
+func Enabled() bool { return enabled.Load() }
+
+// SetEnabled turns the framework's instrumentation on or off. Install turns
+// it on; a test of the untraced path turns it off for its run.
+func SetEnabled(on bool) { enabled.Store(on) }
+
+// Install makes tp the global tracer provider, sets the global propagator to
+// W3C Trace Context and Baggage, and turns the framework's instrumentation
+// on (Enabled). Init does it with the OTLP exporter; a test does it with a
+// recording provider (package tracingtest).
+func Install(tp trace.TracerProvider) {
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	SetEnabled(true)
 }
 
 func (t *Tracing) Name() string { return Name }
@@ -90,7 +115,7 @@ func (t *Tracing) Init() error {
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(Sampler(cfg.SampleRatio)),
 	)
-	otel.SetTracerProvider(t.tp)
+	Install(t.tp)
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 		t.logger.Warn("opentelemetry", zap.Error(err))
 	}))

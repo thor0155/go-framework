@@ -53,3 +53,21 @@ func TestProbesAndScrapesGetNoSpan(t *testing.T) {
 	}
 	assert.Len(t, rec.Ended(), before)
 }
+
+// With tracing off, a request gets no span and its log line no trace id.
+func TestRequestUntracedWhenTracingIsOff(t *testing.T) {
+	rec := tracingtest.Recorder()
+	tracingtest.Disabled(t)
+	before := len(rec.Ended())
+	core, logs := observer.New(zap.InfoLevel)
+	r := NewGinRouter(zap.New(core), &HttpServerConfig{}, RouterRegistries{members{release: make(chan struct{})}}, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/members/7", nil)
+	req.Header.Set("traceparent", "00-"+callerTrace+"-"+callerSpan+"-01")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	assert.Len(t, rec.Ended(), before)
+	assert.Empty(t, logs.FilterField(zap.String(tracing.TraceIDKey, callerTrace)).All())
+}

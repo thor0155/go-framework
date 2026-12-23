@@ -63,6 +63,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/thor0155/go-framework/tracing"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"gorm.io/gorm"
@@ -190,9 +191,9 @@ func (s *Store) Add(tx *gorm.DB, topic string, payload []byte) error {
 }
 
 // traceHeaders is ctx's trace context as Message.Headers, nil when ctx is
-// in no trace.
+// in no trace or the process does not trace (package tracing).
 func traceHeaders(ctx context.Context) []byte {
-	if ctx == nil {
+	if ctx == nil || !tracing.Enabled() {
 		return nil
 	}
 	c := propagation.MapCarrier{}

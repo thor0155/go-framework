@@ -167,7 +167,7 @@ Prefer global routes. A single-stream transport (WebSocket) only ever receives o
 
 **Concurrency.** Messages of one stream are handled sequentially. Different streams of the same session, and its datagrams, are handled concurrently.
 
-**Tracing.** `r.Trace(t, name)` gives every message of type `t` a server span named `realtime <name>` ([tracing](../tracing/README.md)). Its handlers run in the span's context, so the calls and statements they make join the trace, and a handler error marks the span failed. Only the types named are traced: pings and other frequent messages would bury the traces worth looking at. The handshake is never traced.
+**Tracing.** `r.Trace(t, name)` gives every message of type `t` a server span named `realtime <name>` ([tracing](../tracing/README.md), when it is on). Its handlers run in the span's context, so the calls and statements they make join the trace, and a handler error marks the span failed. Only the types named are traced: pings and other frequent messages would bury the traces worth looking at. The handshake is never traced.
 
 ```go
 r.Trace(protocol.TypeSpinRequest, "SpinRequest")

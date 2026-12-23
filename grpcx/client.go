@@ -6,6 +6,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/metrics"
+	"github.com/thor0155/go-framework/tracing"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -79,8 +80,9 @@ func WithMetrics(m *metrics.Registry) grpc.DialOption {
 // Dial creates a connection to target (e.g. "dns:///platform:9090") named
 // name in the lifecycle: plaintext, round robin over the target's addresses,
 // each unary call bounded by timeout unless its context has a deadline, and
-// errors turned into *Refused or unknown outcomes, and a client span per call
-// that carries the caller's trace to the server (package tracing). opts come
+// errors turned into *Refused or unknown outcomes, and, when the process
+// traces (package tracing), a client span per call that carries the caller's
+// trace to the server. opts come
 // after these, so
 // WithInternalToken, WithMetrics and other options add to them. It does not connect
 // until the first call.
@@ -89,7 +91,7 @@ func Dial(name, target string, timeout time.Duration, opts ...grpc.DialOption) (
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(roundRobin),
 		grpc.WithChainUnaryInterceptor(ErrorUnaryClientInterceptor(), TimeoutUnaryClientInterceptor(timeout)),
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		grpc.WithStatsHandler(tracing.StatsHandler(otelgrpc.NewClientHandler())),
 	}, opts...)
 	cc, err := grpc.NewClient(target, all...)
 	if err != nil {

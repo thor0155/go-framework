@@ -99,7 +99,7 @@ wallets := walletv1.NewWalletServiceClient(cc)
 | Round robin | target 用 `dns:///`（搭配 headless Service）時，呼叫會分散到所有位址 |
 | `TimeoutUnaryClientInterceptor(timeout)` | 沒有 deadline 的 unary 呼叫套用 `timeout`；已有 deadline 的維持原本的 |
 | `ErrorUnaryClientInterceptor()` | 即上面的 `FromStatusError` |
-| Tracing | 每次呼叫一個 client span，它的 context 經由 metadata 傳到 server（[tracing](../tracing/README.zh-TW.md)） |
+| Tracing | 每次呼叫一個 client span，它的 context 經由 metadata 傳到 server（[tracing](../tracing/README.zh-TW.md)，啟用時） |
 
 傳給 `Dial` 的 option 排在這些之後，是額外加上去的：
 

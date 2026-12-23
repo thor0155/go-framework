@@ -71,3 +71,28 @@ func TestCallCarriesTheTrace(t *testing.T) {
 	traced := logs.FilterField(zap.String(tracing.TraceIDKey, req.SpanContext().TraceID().String())).All()
 	assert.Len(t, traced, 1, "the call's log line")
 }
+
+// With tracing off, neither side of a call gets a span, and the trace is not
+// sent to the server.
+func TestCallUntracedWhenTracingIsOff(t *testing.T) {
+	rec := tracingtest.Recorder()
+	tracingtest.Disabled(t)
+	srv, err := grpcserver.New(&grpcserver.GrpcServerConfig{}, grpcserver.ServiceRegistries{registry{}},
+		grpcserver.Interceptors{}, nil, zap.NewNop())
+	require.NoError(t, err)
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Server().Serve(lis) }()
+	t.Cleanup(func() { srv.Server().Stop() })
+	cc, err := grpcx.Dial("test", "passthrough:///bufnet", time.Second,
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cc.Close(context.Background()) })
+
+	before := len(rec.Ended())
+	ctx, req := otel.Tracer("test").Start(context.Background(), "request", trace.WithSpanKind(trace.SpanKindServer))
+	_, err = testpb.NewTestServiceClient(cc).UnaryCall(ctx, &testpb.SimpleRequest{})
+	require.NoError(t, err)
+	time.Sleep(50 * time.Millisecond) // a server span would end after the answer
+	assert.Len(t, rec.Ended(), before)
+	req.End()
+}

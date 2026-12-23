@@ -64,7 +64,7 @@ client 可以每 10 秒 ping 一次，即使沒有進行中的呼叫也不會被
 
 ## Interceptor
 
-在這些之前，每次呼叫會先有一個延續呼叫端 trace 的 server span（[tracing](../tracing/README.zh-TW.md)）；health check 沒有。接著依序經過以下 interceptor，最外層在前：
+在這些之前，每次呼叫會先有一個延續呼叫端 trace 的 server span（[tracing](../tracing/README.zh-TW.md)，啟用時）；health check 沒有。接著依序經過以下 interceptor，最外層在前：
 
 | 順序 | Interceptor | 作用 |
 |---|---|---|

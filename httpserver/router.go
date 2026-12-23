@@ -42,9 +42,18 @@ func NewGinRouter(log *zap.Logger, cfg *HttpServerConfig, routerRegistries Route
 		// outermost, so a request a recovery turned into a 500 counts as one
 		r.Use(m.Gin(healthPaths...))
 	}
-	// the span is named after the route ("GET /api/game/v1/games/:code") and
-	// continues the trace of a caller that sent a traceparent header
-	r.Use(otelgin.Middleware("", otelgin.WithGinFilter(func(c *gin.Context) bool { return !quiet(c.Request.URL.Path) })))
+	// when the process traces (package tracing), the span is named after the
+	// route ("GET /api/game/v1/games/:code") and continues the trace of a
+	// caller that sent a traceparent header. The router is made before
+	// tracing is initialized, so the choice is made per request.
+	traced := otelgin.Middleware("", otelgin.WithGinFilter(func(c *gin.Context) bool { return !quiet(c.Request.URL.Path) }))
+	r.Use(func(c *gin.Context) {
+		if tracing.Enabled() {
+			traced(c)
+			return
+		}
+		c.Next()
+	})
 	r.Use(gin.Recovery())
 	r.Use(securityHeaders)
 	r.Use(requestid.New())

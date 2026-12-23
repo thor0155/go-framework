@@ -9,9 +9,9 @@ import (
 // ConfigKey is where the tracing configuration lives.
 const ConfigKey = "components.tracing"
 
-// Config is the tracing configuration. Inactive, the process records no
-// span, but still passes on the trace context of the requests and messages
-// it handles (see New).
+// Config is the tracing configuration. Inactive (the default), the process
+// has no tracing at all: no instrumentation, no span, no trace context
+// passed on (see Enabled).
 type Config struct {
 	Active bool `mapstructure:"active"`
 	// ServiceName is the service.name of every span, e.g. "game". Required

@@ -10,6 +10,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/thor0155/go-framework/config"
 	"github.com/thor0155/go-framework/obj"
+	"github.com/thor0155/go-framework/tracing"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
@@ -63,16 +64,7 @@ func (s *mysqlDB) Init() (err error) {
 	s.logger.Sugar().Debugf("dsn: %s", strings.Replace(dsn, ":"+password+"@", ":***@", 1))
 
 	// refer https://github.com/go-sql-driver/mysql#dsn-data-source-name for details
-	//
-	// Each statement, transaction begin, commit and rollback is a client span
-	// in the trace of the context it runs in (gorm's WithContext; package
-	// tracing): the SQL is recorded, with ? for the values, never the values.
-	// Opening connections, preparing statements and reading rows get none.
-	sqlDB, err := otelsql.Open("mysql", dsn,
-		otelsql.WithAttributes(semconv.DBSystemNameMySQL),
-		otelsql.WithSpanOptions(otelsql.SpanOptions{
-			OmitConnResetSession: true, OmitConnPrepare: true, OmitRows: true, OmitConnectorConnect: true,
-		}))
+	sqlDB, err := openSQL(dsn)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -128,4 +120,21 @@ func NewMysqlDB(cfg *MySQLConfig, logger *zap.Logger) MysqlDB {
 		logger: logger.Named(name),
 	}
 	return svc
+}
+
+// openSQL opens the database, traced when the process traces (package
+// tracing, initialized before the databases): each statement, transaction
+// begin, commit and rollback is then a client span in the trace of the
+// context it runs in (gorm's WithContext), the SQL recorded with ? for the
+// values, never the values. Opening connections, preparing statements and
+// reading rows get none. Untraced, it is the plain driver, with no cost.
+func openSQL(dsn string) (*sql.DB, error) {
+	if !tracing.Enabled() {
+		return sql.Open("mysql", dsn)
+	}
+	return otelsql.Open("mysql", dsn,
+		otelsql.WithAttributes(semconv.DBSystemNameMySQL),
+		otelsql.WithSpanOptions(otelsql.SpanOptions{
+			OmitConnResetSession: true, OmitConnPrepare: true, OmitRows: true, OmitConnectorConnect: true,
+		}))
 }

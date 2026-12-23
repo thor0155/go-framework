@@ -64,7 +64,7 @@ Clients may ping every 10 seconds, even with no call in flight, without being cu
 
 ## The interceptors
 
-Before them, each call gets a server span that continues the caller's trace ([tracing](../tracing/README.md)); health checks get none. Each call then goes through these, outermost first:
+Before them, each call gets a server span that continues the caller's trace ([tracing](../tracing/README.md), when it is on); health checks get none. Each call then goes through these, outermost first:
 
 | Order | Interceptor | What it does |
 |---|---|---|

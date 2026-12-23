@@ -120,3 +120,16 @@ func TestJetStreamHandlerCarriesTheTrace(t *testing.T) {
 	assert.Equal(t, sends[0].SpanContext().SpanID(), procs[0].Parent().SpanID(), "the consumer's span is a child of the publish")
 	assert.Equal(t, trace.SpanKindConsumer, procs[0].SpanKind())
 }
+
+// With tracing off, a message is stored without headers, even in a trace.
+func TestAddUntracedWhenTracingIsOff(t *testing.T) {
+	db, s := newTable(t)
+	require.NoError(t, AddHeaders(db, s.Table()))
+	ctx, _ := request(t)
+	tracingtest.Disabled(t)
+	addIn(t, ctx, db, s, "a")
+
+	list := stored(t, db, s)
+	require.Len(t, list, 1)
+	assert.Nil(t, list[0].Headers)
+}

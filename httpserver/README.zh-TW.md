@@ -64,7 +64,7 @@ server 本身的逾時：讀取請求 10 秒、寫出回應 30 秒、閒置的 k
 | 順序 | Middleware | 作用 |
 |---|---|---|
 | 1 | metrics | 依路由統計次數、耗時與大小（[metrics](../metrics/README.zh-TW.md)）；略過 probe 與 `/metrics`；Registry 是 nil 時不加 |
-| 2 | tracing | 以路由命名的 server span，延續呼叫端的 `traceparent` header（[tracing](../tracing/README.zh-TW.md)）；略過 probe 與 `/metrics` |
+| 2 | tracing | 以路由命名的 server span，延續呼叫端的 `traceparent` header（[tracing](../tracing/README.zh-TW.md)，啟用時）；略過 probe 與 `/metrics` |
 | 3 | recovery | panic 轉成 `500`，server 繼續服務 |
 | 4 | 安全標頭 | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` |
 | 5 | request ID | 沿用請求帶來的 `X-Request-ID`，沒有就產生一個，並放進回應 |

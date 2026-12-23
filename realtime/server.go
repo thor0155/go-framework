@@ -215,11 +215,11 @@ func (s *Server) dispatchDatagram(sess *session, m transport.Message) error {
 }
 
 // run executes a chain; st is nil for a datagram. A type Router.Trace names
-// runs in a span of its own.
+// runs in a span of its own when the process traces (package tracing).
 func (s *Server) run(sess *session, st *stream, m transport.Message, chain []Handler) error {
 	base := sess.ctx
 	var span trace.Span
-	if name, ok := s.router.spanName(m.Type); ok {
+	if name, ok := s.router.spanName(m.Type); ok && tracing.Enabled() {
 		base, span = tracer.Start(base, name, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(
 			attribute.String("realtime.transport", sess.transport),
 			attribute.String("realtime.session", sess.id),

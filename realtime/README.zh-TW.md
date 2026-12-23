@@ -174,7 +174,7 @@ func (h *GameHandler) Register(r *realtime.Router) {
 
 **併發**：同一條 stream 的訊息依序處理；同一個 session 的不同 stream 以及 datagram 之間可能併發處理。
 
-**Tracing**：`r.Trace(t, name)` 讓 type `t` 的每則訊息有一個名為 `realtime <name>` 的 server span（[tracing](../tracing/README.zh-TW.md)）。handler 在這個 span 的 context 中執行，所以它們發出的呼叫與 SQL 都會加入這條 trace；handler 回傳錯誤時，span 會標為失敗。只有指名的 type 會被追蹤：ping 這類頻繁的訊息會把值得看的 trace 淹沒。handshake 一律不追蹤。
+**Tracing**：`r.Trace(t, name)` 讓 type `t` 的每則訊息有一個名為 `realtime <name>` 的 server span（[tracing](../tracing/README.zh-TW.md)，啟用時）。handler 在這個 span 的 context 中執行，所以它們發出的呼叫與 SQL 都會加入這條 trace；handler 回傳錯誤時，span 會標為失敗。只有指名的 type 會被追蹤：ping 這類頻繁的訊息會把值得看的 trace 淹沒。handshake 一律不追蹤。
 
 ```go
 r.Trace(protocol.TypeSpinRequest, "SpinRequest")

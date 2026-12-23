@@ -64,7 +64,7 @@ The server's own timeouts: 10 s to read a request, 30 s to write the response, 1
 | Order | Middleware | What it does |
 |---|---|---|
 | 1 | metrics | Counts, times and sizes the request by route ([metrics](../metrics/README.md)); the probes and `/metrics` are skipped; left out when the Registry is nil |
-| 2 | tracing | A server span named after the route, continuing the caller's `traceparent` header ([tracing](../tracing/README.md)); the probes and `/metrics` are skipped |
+| 2 | tracing | A server span named after the route, continuing the caller's `traceparent` header ([tracing](../tracing/README.md), when it is on); the probes and `/metrics` are skipped |
 | 3 | recovery | A panic becomes a `500`, and the server goes on serving |
 | 4 | security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
 | 5 | request ID | Keeps the request's `X-Request-ID` or makes one, and sends it back |

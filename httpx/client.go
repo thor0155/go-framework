@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/thor0155/go-framework/tracing"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
@@ -64,11 +65,23 @@ func NewClient(baseURL string, timeout time.Duration, opts ...ClientOption) *Cli
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	traced.Transport = otelhttp.NewTransport(base, otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-		return r.Method + " " + r.URL.Path
-	}))
+	traced.Transport = gatedTransport{base: base, traced: otelhttp.NewTransport(base,
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + r.URL.Path }))}
 	c.http = &traced
 	return c
+}
+
+// gatedTransport sends through OpenTelemetry's transport, a client span per
+// call carrying the trace to the server, when the process traces (package
+// tracing), else straight through base. Clients are made before tracing is
+// initialized, so the choice is made per call.
+type gatedTransport struct{ base, traced http.RoundTripper }
+
+func (t gatedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if tracing.Enabled() {
+		return t.traced.RoundTrip(r)
+	}
+	return t.base.RoundTrip(r)
 }
 
 // Refused is a 4xx answer: the server did not apply the call.

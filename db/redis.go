@@ -8,6 +8,7 @@ import (
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 	"github.com/thor0155/go-framework/obj"
+	"github.com/thor0155/go-framework/tracing"
 	"go.uber.org/zap"
 )
 
@@ -69,10 +70,13 @@ func (r *redisDB) Init() error {
 	default:
 		return errors.Errorf("unknown redis mode '%v'", r.cfg.Mode)
 	}
-	// Each command and pipeline is a client span in the trace of its context
-	// (package tracing): the command's name only, never its keys or values.
-	if err = redisotel.InstrumentTracing(r.client, redisotel.WithDBStatement(false), redisotel.WithDialFilter(true)); err != nil {
-		return errors.WithStack(err)
+	// When the process traces (package tracing, initialized before the
+	// databases), each command and pipeline is a client span in the trace of
+	// its context: the command's name only, never its keys or values.
+	if tracing.Enabled() {
+		if err = redisotel.InstrumentTracing(r.client, redisotel.WithDBStatement(false), redisotel.WithDialFilter(true)); err != nil {
+			return errors.WithStack(err)
+		}
 	}
 
 	var pong string

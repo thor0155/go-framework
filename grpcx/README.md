@@ -99,7 +99,7 @@ wallets := walletv1.NewWalletServiceClient(cc)
 | Round robin | With a `dns:///` target (a headless Service), calls are spread over every address |
 | `TimeoutUnaryClientInterceptor(timeout)` | A unary call without a deadline gets `timeout`; one with a deadline keeps it |
 | `ErrorUnaryClientInterceptor()` | `FromStatusError`, as above |
-| Tracing | A client span per call, whose context goes to the server in the metadata ([tracing](../tracing/README.md)) |
+| Tracing | A client span per call, whose context goes to the server in the metadata ([tracing](../tracing/README.md), when it is on) |
 
 Options given to `Dial` come after these, so they add to them:
 

@@ -5,10 +5,12 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/thor0155/go-framework/tracing"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // tracer records the spans of publishing and handling messages.
@@ -33,14 +35,19 @@ func (c headerCarrier) Keys() []string {
 }
 
 // InjectTrace writes ctx's trace context (W3C traceparent, tracestate,
-// baggage; package tracing) into h, a message's header.
+// baggage) into h, a message's header. It does nothing when the process does
+// not trace (package tracing), as do ExtractTrace, StartPublish and
+// StartConsume.
 func InjectTrace(ctx context.Context, h nats.Header) {
+	if !tracing.Enabled() {
+		return
+	}
 	otel.GetTextMapPropagator().Inject(ctx, headerCarrier(h))
 }
 
 // ExtractTrace returns ctx in the trace that h, a message's header, carries.
 func ExtractTrace(ctx context.Context, h nats.Header) context.Context {
-	if len(h) == 0 {
+	if len(h) == 0 || !tracing.Enabled() {
 		return ctx
 	}
 	return otel.GetTextMapPropagator().Extract(ctx, headerCarrier(h))
@@ -50,6 +57,9 @@ func ExtractTrace(ctx context.Context, h nats.Header) context.Context {
 // "send <subject>", in ctx's trace. Inject its context into the message with
 // InjectTrace, and end it when the publish returns.
 func StartPublish(ctx context.Context, subject string) (context.Context, trace.Span) {
+	if !tracing.Enabled() {
+		return ctx, noop.Span{}
+	}
 	return tracer.Start(ctx, "send "+subject, trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(
 		system, semconv.MessagingOperationTypeSend, semconv.MessagingDestinationNameKey.String(subject)))
 }
@@ -65,6 +75,9 @@ func StartPublish(ctx context.Context, subject string) (context.Context, trace.S
 //		...
 //	}
 func StartConsume(ctx context.Context, msg jetstream.Msg) (context.Context, trace.Span) {
+	if !tracing.Enabled() {
+		return ctx, noop.Span{}
+	}
 	ctx = ExtractTrace(ctx, msg.Headers())
 	attrs := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(
 		system, semconv.MessagingOperationTypeProcess, semconv.MessagingDestinationNameKey.String(msg.Subject()))}

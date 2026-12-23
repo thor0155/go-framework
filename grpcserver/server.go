@@ -121,8 +121,9 @@ func New(cfg *GrpcServerConfig, registries ServiceRegistries, own Interceptors, 
 		grace = 30 * time.Second
 	}
 	opts := []grpc.ServerOption{
-		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(
-			filters.Not(filters.ServiceName(healthpb.Health_ServiceDesc.ServiceName))))),
+		// a server span per call, health checks aside, when the process traces
+		grpc.StatsHandler(tracing.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(
+			filters.Not(filters.ServiceName(healthpb.Health_ServiceDesc.ServiceName)))))),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: age, MaxConnectionAgeGrace: grace}),
