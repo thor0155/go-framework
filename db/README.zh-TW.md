@@ -13,7 +13,8 @@
 
 ```go
 wire.Build(
-	db.ProvideSet, // 三種設定與連線，以及 db.Objects
+	db.ProvideSet,      // 三種設定與連線，以及 db.Objects
+	tracing.ProvideSet, // MySQL 與 Redis 需要 tracing 的 binder；永遠不追蹤的程式用 tracing.DisabledSet
 	...
 	provideObjects,
 )

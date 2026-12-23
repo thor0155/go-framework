@@ -26,5 +26,22 @@ var ProvideSet = wire.NewSet(
 	ProvideObjects,
 )
 
+// DisabledSet binds every interface of interfaces.go to an inactive Tracing
+// (Disabled), for a program that never traces, such as a migration command
+// built on db.ProvideSet: no configuration read, nothing for the lifecycle.
+var DisabledSet = wire.NewSet(
+	Disabled,
+	wire.Bind(new(Provider), new(*Tracing)),
+	wire.Bind(new(Tracers), new(*Tracing)),
+	wire.Bind(new(Propagator), new(*Tracing)),
+	wire.Bind(new(Messaging), new(*Tracing)),
+	wire.Bind(new(MySQLBinder), new(*Tracing)),
+	wire.Bind(new(RedisBinder), new(*Tracing)),
+	wire.Bind(new(HTTPServerBinder), new(*Tracing)),
+	wire.Bind(new(HTTPClientBinder), new(*Tracing)),
+	wire.Bind(new(GRPCServerBinder), new(*Tracing)),
+	wire.Bind(new(GRPCClientBinder), new(*Tracing)),
+)
+
 // ProvideObjects returns the Tracing, for the lifecycle.
 func ProvideObjects(t *Tracing) Objects { return Objects{t} }

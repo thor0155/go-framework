@@ -13,7 +13,8 @@ It also holds `Transaction`, which runs a MySQL transaction again after a deadlo
 
 ```go
 wire.Build(
-	db.ProvideSet, // the three configs and connections, and db.Objects
+	db.ProvideSet,      // the three configs and connections, and db.Objects
+	tracing.ProvideSet, // MySQL and Redis take tracing's binders; tracing.DisabledSet for a program that never traces
 	...
 	provideObjects,
 )

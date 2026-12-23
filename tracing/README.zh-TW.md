@@ -64,7 +64,7 @@ cc, err := grpcx.Dial("platform", target, timeout, tr.GRPCDialOption()) // tr tr
 c := httpx.NewClient(baseURL, timeout, httpx.WithTracing(tr))           // tr tracing.HTTPClientBinder
 ```
 
-建構函式收到 nil 時使用 `tracing.Disabled()`，所以不看 span 的測試直接傳 nil 即可。
+建構函式收到 nil 時使用 `tracing.Disabled()`，所以不看 span 的測試直接傳 nil 即可。永遠不追蹤的程式（例如用 `db.ProvideSet` 的 migration 指令）改加 `tracing.DisabledSet`，不加 `tracing.ProvideSet`：每個介面都綁定到未啟用的 `Tracing`，也不讀設定。
 
 ### 預設關閉
 
@@ -201,6 +201,7 @@ func TestClientCarriesTheTrace(t *testing.T) {
 | 名稱 | 用途 |
 |---|---|
 | `ProvideSet` | wire：`ProvideConfig`、`New`、綁定到 `*Tracing` 的各介面、`ProvideObjects` |
+| `DisabledSet` | wire：每個介面都綁定到 `Disabled()`，給永遠不追蹤的程式用 |
 | `Config`、`ProvideConfig` | `components.tracing` 的設定 |
 | `New(cfg, logger)` | 依 cfg 建立的 `*Tracing`，也是 lifecycle 元件 |
 | `Tracing.Active`、`Tracing.Close` | 是否記錄並送出；送出最後的 span |

@@ -64,7 +64,7 @@ cc, err := grpcx.Dial("platform", target, timeout, tr.GRPCDialOption()) // tr tr
 c := httpx.NewClient(baseURL, timeout, httpx.WithTracing(tr))           // tr tracing.HTTPClientBinder
 ```
 
-A constructor given nil uses `tracing.Disabled()`, so tests that do not look at spans pass nil.
+A constructor given nil uses `tracing.Disabled()`, so tests that do not look at spans pass nil. A program that never traces, such as a migration command built on `db.ProvideSet`, adds `tracing.DisabledSet` instead of `tracing.ProvideSet`: every interface bound to an inactive `Tracing`, with no configuration read.
 
 ### Off by default
 
@@ -201,6 +201,7 @@ func TestClientCarriesTheTrace(t *testing.T) {
 | Name | Use |
 |---|---|
 | `ProvideSet` | wire: `ProvideConfig`, `New`, every interface bound to `*Tracing`, `ProvideObjects` |
+| `DisabledSet` | wire: every interface bound to `Disabled()`, for a program that never traces |
 | `Config`, `ProvideConfig` | The configuration at `components.tracing` |
 | `New(cfg, logger)` | The `*Tracing` of cfg, a lifecycle component |
 | `Tracing.Active`, `Tracing.Close` | Whether it records and sends; sends the last spans |
