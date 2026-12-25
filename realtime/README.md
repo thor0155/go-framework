@@ -344,6 +344,8 @@ Subscriptions are reference-counted per group, user and session. Messages are ms
 | `redis` | Redis Pub/Sub on one shared connection |
 | `nats` | NATS core, one subscription per subject. **This project uses it.** |
 
+**The `redis` driver under Redis ACL.** `Subscribe` returns once the server has answered the SUBSCRIBE. A channel that the user's ACL refuses (`NOPERM`) returns an error, so it never becomes a subscription that receives nothing. go-redis's `Channel` would drop that reply, so the broker reads the connection itself. A re-subscription that the server refuses after a reconnect, for example when a permission was taken away meanwhile, is logged as an error. The user needs the `@pubsub` commands and the broker's channels, which are its subjects: `&<prefix>.*`, for example `&slot-game.*` with `broker.prefix: slot-game`. Presence uses keys, `~<prefix>:presence:*`.
+
 ### Presence
 
 | Key (Redis) | Content |
