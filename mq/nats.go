@@ -76,6 +76,9 @@ func (n *natsMQ) Init() error {
 	if n.cfg.Token != "" {
 		opts = append(opts, nats.Token(n.cfg.Token))
 	}
+	if n.cfg.InboxPrefix != "" {
+		opts = append(opts, nats.CustomInboxPrefix(n.cfg.InboxPrefix))
+	}
 	if n.cfg.ReconnectWait > 0 {
 		opts = append(opts, nats.ReconnectWait(n.cfg.ReconnectWait))
 	}

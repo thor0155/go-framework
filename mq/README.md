@@ -45,6 +45,7 @@ components:
       username: ${MQ_NATS_USERNAME:}
       password: ${MQ_NATS_PASSWORD:}
       token: ${MQ_NATS_TOKEN:}
+      inboxPrefix: ${MQ_NATS_INBOX_PREFIX:}   # e.g. _INBOX_game
       maxReconnects: ${MQ_NATS_MAX_RECONNECTS:-1}   # -1 forever, 0 never
       reconnectWait: 2s
       connectTimeout: 2s
@@ -57,6 +58,7 @@ components:
 | `urls` | — | The servers of the cluster |
 | `name` | none | The client's name, as `nats server report connections` shows it |
 | `username` + `password`, or `token` | none | Credentials, when the server asks for them |
+| `inboxPrefix` | `_INBOX` | The prefix of the subjects replies come back on: requests, JetStream API calls and pull consumer fetches. Give each NATS user its own, such as `_INBOX_game`, and allow that user to subscribe only to `_INBOX_game.>`: no other user can then read its replies. A prefix outside `_INBOX.` keeps it away from a user that still needs `_INBOX.>` |
 | `maxReconnects` | `0`: never reconnect | Set `-1` to reconnect forever, as a service should. `0` is kept as written, since it is a real choice |
 | `reconnectWait` | 2 s | The wait between reconnect attempts |
 | `connectTimeout` | 2 s | The time to connect at startup; a server that cannot be reached fails `Init` |

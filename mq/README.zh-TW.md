@@ -45,6 +45,7 @@ components:
       username: ${MQ_NATS_USERNAME:}
       password: ${MQ_NATS_PASSWORD:}
       token: ${MQ_NATS_TOKEN:}
+      inboxPrefix: ${MQ_NATS_INBOX_PREFIX:}   # 例如 _INBOX_game
       maxReconnects: ${MQ_NATS_MAX_RECONNECTS:-1}   # -1 無限重連，0 不重連
       reconnectWait: 2s
       connectTimeout: 2s
@@ -57,6 +58,7 @@ components:
 | `urls` | — | cluster 的各個 server |
 | `name` | 無 | client 的名稱，顯示在 `nats server report connections` |
 | `username` + `password`，或 `token` | 無 | server 要求驗證時使用 |
+| `inboxPrefix` | `_INBOX` | 回覆送回的 subject 前綴：request、JetStream API 呼叫與 pull consumer 的拉取都用它。每個 NATS 使用者給一個自己的前綴（例如 `_INBOX_game`），並只允許該使用者訂閱 `_INBOX_game.>`，其他使用者就讀不到它的回覆。前綴不放在 `_INBOX.` 底下，仍需要 `_INBOX.>` 的使用者也就涵蓋不到它 |
 | `maxReconnects` | `0`：不重連 | 服務應設成 `-1`，無限重連。`0` 會照寫的值使用，因為它本身就是一種選擇 |
 | `reconnectWait` | 2 秒 | 兩次重連之間的等待時間 |
 | `connectTimeout` | 2 秒 | 啟動時的連線時限；連不上 server 會讓 `Init` 失敗 |

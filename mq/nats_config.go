@@ -14,6 +14,11 @@ type NatsConfig struct {
 	Username string   `mapstructure:"username"`
 	Password string   `mapstructure:"password"`
 	Token    string   `mapstructure:"token"`
+	// InboxPrefix replaces _INBOX for the replies this connection waits for:
+	// requests, JetStream API calls and pull consumer fetches. With one prefix
+	// per user, a server can let each user subscribe only to its own replies.
+	// Empty keeps _INBOX.
+	InboxPrefix string `mapstructure:"inboxPrefix"`
 	// MaxReconnects < 0 means reconnect forever.
 	MaxReconnects  int           `mapstructure:"maxReconnects"`
 	ReconnectWait  time.Duration `mapstructure:"reconnectWait"`
