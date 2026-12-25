@@ -350,6 +350,8 @@ broker 只負責在節點之間搬運 bytes：投遞是 at-most-once，subject �
 | `redis` | Redis Pub/Sub，所有訂閱共用一條連線 |
 | `nats` | NATS core，每個 subject 一個訂閱。**本專案使用這個。** |
 
+**在 Redis ACL 下使用 `redis` driver。** `Subscribe` 會等 server 回覆 SUBSCRIBE 之後才回傳。如果使用者的 ACL 拒絕這個 channel（`NOPERM`），會回傳錯誤，不會變成一個什麼都收不到的訂閱。go-redis 的 `Channel` 會把這個回覆丟掉，所以 broker 自己讀取連線。斷線重連後的重新訂閱如果被 server 拒絕（例如權限在這段期間被收回），會記成 error log。使用者需要 `@pubsub` 指令，以及 broker 的 channel，也就是它的 subject：`&<prefix>.*`，例如 `broker.prefix: slot-game` 時是 `&slot-game.*`。presence 用的是 key：`~<prefix>:presence:*`。
+
 ### Presence
 
 | Key（Redis） | 內容 |
