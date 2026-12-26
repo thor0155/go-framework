@@ -12,10 +12,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/thor0155/go-framework/security"
 
@@ -46,21 +44,6 @@ type Generator interface {
 	// the user by (without a line end, for an environment variable). Either
 	// file missing makes both again.
 	ApplyNATSUserNKey(name string) error
-}
-
-// Option configures NewFileGenerator.
-type Option func(*fileGenerator)
-
-// WithLog names on w each file the generator creates (nothing by default).
-func WithLog(w io.Writer) Option {
-	return func(g *fileGenerator) { g.log = w }
-}
-
-// WithFileMode sets the mode of the files it creates. The default, 0644,
-// lets a container's non-root user read files mounted from the host; 0600
-// keeps them to their owner.
-func WithFileMode(mode os.FileMode) Option {
-	return func(g *fileGenerator) { g.mode = mode }
 }
 
 // NewFileGenerator returns a Generator that writes into dir, which it
@@ -165,19 +148,4 @@ func (g *fileGenerator) ApplyNATSUserNKey(name string) error {
 		return err
 	}
 	return g.write(pubPath, []byte(pub))
-}
-
-func (g *fileGenerator) path(name string) string { return filepath.Join(g.dir, name) }
-
-func (g *fileGenerator) write(path string, data []byte) error {
-	if err := os.WriteFile(path, data, g.mode); err != nil {
-		return errors.WithStack(err)
-	}
-	_, _ = fmt.Fprintln(g.log, "created", path)
-	return nil
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
