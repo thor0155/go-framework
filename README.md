@@ -28,7 +28,7 @@ Requires Go 1.27.5+.
 | `tracing` | OpenTelemetry traces sent over OTLP (to Grafana Tempo, say) as a lifecycle component (wire: `tracing.ProvideSet`): `httpserver`, `grpcserver`, `grpcx`, `httpx`, the realtime message types named with `Router.Trace`, MySQL and Redis (`db`), the outbox's publishes and the consumers' `StartConsume` make the spans, each through the small interface of the one `*tracing.Tracing` it takes from wire and carry the trace from service to service; the framework's log lines carry its `trace_id`; background work starts no trace; `tracingtest` records spans in tests ([README](tracing/README.md)) |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
-| `security` | Password hashing, TOTP, secret encryption, random tokens, secret files |
+| `security` | Password hashing, TOTP, secret encryption, random tokens, secret files; `security/keygen` creates secrets as files (key pairs, random keys, TOTP secrets, NATS passwords and NKEYs), each only when it is not there yet ([README](security/keygen/README.md)) |
 | `realtime` | Transport-agnostic realtime messaging: WebSocket or WebTransport, NATS / Redis / local broker, presence ([README](realtime/README.md)) |
 | `ticker` | Run a function periodically as a lifecycle server |
 | `coroutine` | Run handlers over items phase by phase, concurrently within a phase |
