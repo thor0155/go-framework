@@ -27,6 +27,7 @@ server 端由 `ToStatusError` 把錯誤轉成 status：
 |---|---|
 | errorx 錯誤碼有註冊 gRPC 對應的錯誤 | 對應的 status、錯誤訊息，以及放在 `ErrorInfo` detail 裡的 errorx 錯誤碼（domain 為 `errorx`） |
 | gRPC status（例如上游呼叫回來的 `*Refused`，直接往上傳） | 同一個 status，原封不動 |
+| context 的錯誤，不論是否包裝過（`ctx.Err()`：呼叫的期限已過，或呼叫方已離開） | `DeadlineExceeded` 或 `Canceled`，不寫日誌：server 並沒有出錯 |
 | 其他錯誤 | `Internal`、"internal error"；錯誤只寫在 server 的日誌，不會傳出去 |
 
 通用的錯誤碼已經註冊好。應用程式自己的錯誤碼在啟動時註冊一次：

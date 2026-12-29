@@ -27,6 +27,7 @@ On the server, `ToStatusError` turns an error into a status:
 |---|---|
 | An error whose errorx code is registered for gRPC | That status, the error's message, and the errorx code in an `ErrorInfo` detail (domain `errorx`) |
 | A gRPC status (for one, a `*Refused` from an upstream call, passed on) | The same status, unchanged |
+| A context's error, wrapped or not (`ctx.Err()`: the call's deadline passed, or the caller went away) | `DeadlineExceeded` or `Canceled`, not logged: nothing went wrong in the server |
 | Anything else | `Internal`, "internal error"; the error is logged on the server, never sent |
 
 The generic codes are registered already. Register an application's own once, at startup:
