@@ -1,19 +1,19 @@
 package security
 
 import (
-	"crypto/hmac"
-	"crypto/sha1"
-	"crypto/subtle"
 	"encoding/base32"
-	"encoding/binary"
-	"fmt"
-	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cockroachdb/errors"
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
 )
 
 // TOTP per RFC 6238 with the parameters authenticator apps expect:
-// HMAC-SHA1, 6 digits, 30-second steps.
+// HMAC-SHA1, 6 digits, 30-second steps. The algorithm is
+// github.com/pquerna/otp's; this file fixes its parameters and adds the
+// matched step, which callers record to reject a replay.
 const (
 	TOTPDigits = 6
 	TOTPPeriod = 30
@@ -21,9 +21,14 @@ const (
 	totpSkew = 1
 )
 
-var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
+var (
+	b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// NewTOTPSecret returns a random 160-bit secret, base32 encoded.
+	totpOpts = totp.ValidateOpts{Period: TOTPPeriod, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1}
+)
+
+// NewTOTPSecret returns a random 160-bit secret, base32 encoded (no padding),
+// the size RFC 4226 recommends and authenticator apps take.
 func NewTOTPSecret() (string, error) {
 	b, err := RandomBytes(20)
 	if err != nil {
@@ -32,32 +37,28 @@ func NewTOTPSecret() (string, error) {
 	return b32.EncodeToString(b), nil
 }
 
-// TOTPURI builds the otpauth:// URI that authenticator apps import (usually as a QR code).
-func TOTPURI(issuer, account, secret string) string {
-	label := url.PathEscape(issuer + ":" + account)
-	q := url.Values{}
-	q.Set("secret", secret)
-	q.Set("issuer", issuer)
-	q.Set("algorithm", "SHA1")
-	q.Set("digits", fmt.Sprint(TOTPDigits))
-	q.Set("period", fmt.Sprint(TOTPPeriod))
-	return "otpauth://totp/" + label + "?" + q.Encode()
+// TOTPURI builds the otpauth:// URI that authenticator apps import (usually
+// as a QR code). issuer and account must not be empty.
+func TOTPURI(issuer, account, secret string) (string, error) {
+	key, err := decodeTOTPSecret(secret)
+	if err != nil {
+		return "", err
+	}
+	k, err := totp.Generate(totp.GenerateOpts{Issuer: issuer, AccountName: account, Secret: key,
+		Period: TOTPPeriod, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	return k.String(), nil
 }
 
 // TOTPCode returns the code for the given time step.
 func TOTPCode(secret string, step int64) (string, error) {
-	key, err := b32.DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
+	code, err := totp.GenerateCodeCustom(normalizeTOTPSecret(secret), stepTime(step), totpOpts)
 	if err != nil {
-		return "", err
+		return "", errors.WithStack(err)
 	}
-	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], uint64(step))
-	mac := hmac.New(sha1.New, key)
-	mac.Write(msg[:])
-	sum := mac.Sum(nil)
-	offset := sum[len(sum)-1] & 0x0f
-	bin := binary.BigEndian.Uint32(sum[offset:offset+4]) & 0x7fffffff
-	return fmt.Sprintf("%0*d", TOTPDigits, bin%1_000_000), nil
+	return code, nil
 }
 
 // TOTPStep returns the time step for t.
@@ -72,16 +73,26 @@ func VerifyTOTP(secret, code string, now time.Time) (step int64, ok bool) {
 	if len(code) != TOTPDigits {
 		return 0, false
 	}
+	secret = normalizeTOTPSecret(secret)
 	current := TOTPStep(now)
+	// one step at a time (no skew in the library), to know which one matched
 	for d := -totpSkew; d <= totpSkew; d++ {
 		s := current + int64(d)
-		want, err := TOTPCode(secret, s)
-		if err != nil {
-			return 0, false
-		}
-		if subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
+		if ok, err := totp.ValidateCustom(code, secret, stepTime(s), totpOpts); err == nil && ok {
 			return s, true
 		}
 	}
 	return 0, false
+}
+
+func stepTime(step int64) time.Time { return time.Unix(step*TOTPPeriod, 0) }
+
+func normalizeTOTPSecret(secret string) string { return strings.ToUpper(strings.TrimSpace(secret)) }
+
+func decodeTOTPSecret(secret string) ([]byte, error) {
+	key, err := b32.DecodeString(normalizeTOTPSecret(secret))
+	if err != nil {
+		return nil, errors.Wrap(err, "totp secret")
+	}
+	return key, nil
 }

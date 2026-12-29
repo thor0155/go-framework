@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -77,6 +78,30 @@ func TestVerifyTOTPSkewAndStep(t *testing.T) {
 	assert.False(t, ok, "a code two steps old")
 	_, ok = VerifyTOTP(secret, "12345", now)
 	assert.False(t, ok, "a short code")
+}
+
+// The URI an authenticator app imports: the issuer, the account and the
+// secret, with the parameters TOTPCode uses.
+func TestTOTPURI(t *testing.T) {
+	secret, err := NewTOTPSecret()
+	require.NoError(t, err)
+	uri, err := TOTPURI("Slot Demo", "ann@example.com", strings.ToLower(secret))
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(uri, "otpauth://totp/"), uri)
+
+	k, err := otp.NewKeyFromURL(uri)
+	require.NoError(t, err)
+	assert.Equal(t, "Slot Demo", k.Issuer())
+	assert.Equal(t, "ann@example.com", k.AccountName())
+	assert.Equal(t, secret, k.Secret())
+	assert.Equal(t, uint64(TOTPPeriod), k.Period())
+	assert.Equal(t, otp.DigitsSix, k.Digits())
+	assert.Equal(t, otp.AlgorithmSHA1, k.Algorithm())
+
+	_, err = TOTPURI("Slot Demo", "ann@example.com", "not base32!")
+	assert.Error(t, err, "a secret that is not base32")
+	_, err = TOTPURI("", "ann@example.com", secret)
+	assert.Error(t, err, "no issuer")
 }
 
 func TestSecretBox(t *testing.T) {
