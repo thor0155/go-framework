@@ -1,4 +1,4 @@
-package onetimecode
+package otp
 
 import "time"
 

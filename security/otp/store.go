@@ -1,8 +1,4 @@
-// Package onetimecode keeps one-time codes that a program sends to prove that
-// someone holds an address: the code mailed to verify an email, or to reset a
-// password. Only a hash of each code is stored, with a count of attempts, an
-// expiry and a resend cooldown. See README.md.
-package onetimecode
+package otp
 
 import (
 	"context"
@@ -18,9 +14,9 @@ import (
 // ErrInvalidCode is what Check and Verify return for a wrong code, or when no
 // code is left (never issued, expired, used, or its attempts used up), unless
 // WithInvalidError sets another error.
-var ErrInvalidCode = errors.New("onetimecode: invalid code")
+var ErrInvalidCode = errors.New("otp: invalid code")
 
-// Store keeps one code per purpose and subject. A purpose names what the code
+// Store keeps codes that are sent, one per purpose and subject. A purpose names what the code
 // is for ("register", "reset"); a subject is where it was sent (an email
 // address). A code of one purpose never passes for another.
 type Store interface {
@@ -30,15 +26,15 @@ type Store interface {
 	TakeCooldown(ctx context.Context, purpose, subject string) (bool, error)
 	// Issue makes a new code and returns it, to be sent. It replaces the
 	// previous code, whose attempts no longer count.
-	Issue(ctx context.Context, purpose, subject string) (string, error)
+	Issue(ctx context.Context, purpose, subject string) (Code, error)
 	// Check counts an attempt and reports whether code matches, leaving the
 	// code in place so the caller can run further checks before Consume.
 	// Past the attempts allowed the code is deleted.
-	Check(ctx context.Context, purpose, subject, code string) error
+	Check(ctx context.Context, purpose, subject string, code Code) error
 	// Consume deletes the code, so it cannot be used again.
 	Consume(ctx context.Context, purpose, subject string) error
 	// Verify is Check, then Consume when the code matches.
-	Verify(ctx context.Context, purpose, subject, code string) error
+	Verify(ctx context.Context, purpose, subject string, code Code) error
 }
 
 // NewRedisStore returns a Store in Redis. client is called for each command
@@ -73,7 +69,7 @@ func (s *redisStore) TakeCooldown(ctx context.Context, purpose, subject string) 
 	return ok, nil
 }
 
-func (s *redisStore) Issue(ctx context.Context, purpose, subject string) (string, error) {
+func (s *redisStore) Issue(ctx context.Context, purpose, subject string) (Code, error) {
 	code, err := security.RandomDigits(s.digits)
 	if err != nil {
 		return "", err
@@ -98,7 +94,7 @@ local n = redis.call("HINCRBY", KEYS[1], "n", 1)
 if n > tonumber(ARGV[1]) then redis.call("DEL", KEYS[1]) return "" end
 return redis.call("HGET", KEYS[1], "h")`)
 
-func (s *redisStore) Check(ctx context.Context, purpose, subject, code string) error {
+func (s *redisStore) Check(ctx context.Context, purpose, subject string, code Code) error {
 	stored, err := verifyScript.Run(ctx, s.client(), []string{s.codeKey(purpose, subject)}, s.maxAttempts).Text()
 	if err != nil {
 		return errors.WithStack(err)
@@ -117,7 +113,7 @@ func (s *redisStore) Consume(ctx context.Context, purpose, subject string) error
 	return nil
 }
 
-func (s *redisStore) Verify(ctx context.Context, purpose, subject, code string) error {
+func (s *redisStore) Verify(ctx context.Context, purpose, subject string, code Code) error {
 	if err := s.Check(ctx, purpose, subject, code); err != nil {
 		return err
 	}

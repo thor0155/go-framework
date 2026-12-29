@@ -1,4 +1,4 @@
-package onetimecode
+package otp
 
 import (
 	"encoding/hex"
@@ -16,6 +16,6 @@ func (s *redisStore) cooldownKey(purpose, subject string) string {
 
 // digest binds the code to its purpose and subject, so that a code never
 // passes for another.
-func digest(purpose, subject, code string) string {
+func digest(purpose, subject string, code Code) string {
 	return hex.EncodeToString(security.SHA256(purpose, subject, code))
 }

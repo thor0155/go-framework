@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thor0155/go-framework/security"
 	"github.com/thor0155/go-framework/security/keygen"
+	"github.com/thor0155/go-framework/security/otp"
 
 	"github.com/nats-io/nkeys"
 	"github.com/stretchr/testify/assert"
@@ -68,7 +68,7 @@ func TestTOTPSecretIsUsable(t *testing.T) {
 	require.NoError(t, g.ApplyTOTPSecret("admin.totp"))
 
 	secret := strings.TrimSpace(read(t, dir, "admin.totp"))
-	code, err := security.TOTPCode(secret, security.TOTPStep(time.Now()))
+	code, err := otp.TOTPCode(secret, otp.TOTPStep(time.Now()))
 	require.NoError(t, err)
 	assert.Len(t, code, 6)
 }

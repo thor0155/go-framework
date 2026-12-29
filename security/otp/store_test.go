@@ -1,4 +1,4 @@
-package onetimecode
+package otp
 
 import (
 	"context"
@@ -30,14 +30,14 @@ func newStore(t *testing.T, opts ...Option) (Store, redis.UniversalClient) {
 	return NewRedisStore(func() redis.UniversalClient { return c }, "app:", opts...), c
 }
 
-func issue(t *testing.T, s Store, purpose string) string {
+func issue(t *testing.T, s Store, purpose string) Code {
 	code, err := s.Issue(context.Background(), purpose, subject)
 	require.NoError(t, err)
 	return code
 }
 
 // a code that differs from code
-func wrong(code string) string {
+func wrong(code Code) Code {
 	if code[0] == '0' {
 		return "1" + code[1:]
 	}

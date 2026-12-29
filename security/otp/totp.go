@@ -1,12 +1,14 @@
-package security
+package otp
 
 import (
 	"encoding/base32"
 	"strings"
 	"time"
 
+	"github.com/thor0155/go-framework/security"
+
 	"github.com/cockroachdb/errors"
-	"github.com/pquerna/otp"
+	potp "github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -24,13 +26,13 @@ const (
 var (
 	b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-	totpOpts = totp.ValidateOpts{Period: TOTPPeriod, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1}
+	totpOpts = totp.ValidateOpts{Period: TOTPPeriod, Digits: potp.DigitsSix, Algorithm: potp.AlgorithmSHA1}
 )
 
 // NewTOTPSecret returns a random 160-bit secret, base32 encoded (no padding),
 // the size RFC 4226 recommends and authenticator apps take.
 func NewTOTPSecret() (string, error) {
-	b, err := RandomBytes(20)
+	b, err := security.RandomBytes(20)
 	if err != nil {
 		return "", err
 	}
@@ -45,7 +47,7 @@ func TOTPURI(issuer, account, secret string) (string, error) {
 		return "", err
 	}
 	k, err := totp.Generate(totp.GenerateOpts{Issuer: issuer, AccountName: account, Secret: key,
-		Period: TOTPPeriod, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+		Period: TOTPPeriod, Digits: potp.DigitsSix, Algorithm: potp.AlgorithmSHA1})
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
@@ -53,7 +55,7 @@ func TOTPURI(issuer, account, secret string) (string, error) {
 }
 
 // TOTPCode returns the code for the given time step.
-func TOTPCode(secret string, step int64) (string, error) {
+func TOTPCode(secret string, step int64) (Code, error) {
 	code, err := totp.GenerateCodeCustom(normalizeTOTPSecret(secret), stepTime(step), totpOpts)
 	if err != nil {
 		return "", errors.WithStack(err)
@@ -68,7 +70,7 @@ func TOTPStep(t time.Time) int64 {
 
 // VerifyTOTP checks code against the steps around now. On success it returns
 // the matched step, which callers record to reject a replay of the same code.
-func VerifyTOTP(secret, code string, now time.Time) (step int64, ok bool) {
+func VerifyTOTP(secret string, code Code, now time.Time) (step int64, ok bool) {
 	code = strings.TrimSpace(code)
 	if len(code) != TOTPDigits {
 		return 0, false
