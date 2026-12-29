@@ -1,6 +1,7 @@
 package grpcx
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/cockroachdb/errors"
@@ -37,13 +38,17 @@ func RegisterCode(code errorx.ErrorCode, c codes.Code) {
 // gRPC code, with the errorx code in an ErrorInfo detail (reason) and the
 // error's message; any other error is internal (ok is false): the caller
 // gets codes.Internal and "internal error", and the caller of ToStatusError logs
-// err.
+// err. A context's error (the call's deadline passed, or the caller went away)
+// becomes DeadlineExceeded or Canceled: nothing went wrong in the server.
 func ToStatusError(err error) (st error, ok bool) {
 	if err == nil {
 		return nil, true
 	}
 	if s, isStatus := status.FromError(err); isStatus && s.Code() != codes.Unknown {
 		return s.Err(), true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return status.FromContextError(err).Err(), true
 	}
 	code := errorx.GetCode(err)
 	c, known := grpcByCode[code]

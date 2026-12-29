@@ -1,6 +1,7 @@
 package grpcx_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/cockroachdb/errors"
@@ -24,6 +25,9 @@ func TestToStatusError(t *testing.T) {
 		{"status passes through", status.Error(codes.Unavailable, "later"), codes.Unavailable, true},
 		{"unregistered code", errorx.Errorf("Unknown", "x"), codes.Internal, false},
 		{"plain error", errors.New("db"), codes.Internal, false},
+		{"deadline", context.DeadlineExceeded, codes.DeadlineExceeded, true},
+		{"wrapped deadline", errors.Wrap(context.DeadlineExceeded, "query"), codes.DeadlineExceeded, true},
+		{"canceled", context.Canceled, codes.Canceled, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
