@@ -16,6 +16,7 @@ import (
 	"os"
 
 	"github.com/thor0155/go-framework/security"
+	"github.com/thor0155/go-framework/security/otp"
 
 	"github.com/cockroachdb/errors"
 	"github.com/nats-io/nkeys"
@@ -108,7 +109,7 @@ func (g *fileGenerator) ApplyTOTPSecret(name string) error {
 	if exists(path) {
 		return nil
 	}
-	s, err := security.NewTOTPSecret()
+	s, err := otp.NewTOTPSecret()
 	if err != nil {
 		return err
 	}

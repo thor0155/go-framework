@@ -1,10 +1,8 @@
 package security
 
 import (
-	"encoding/base32"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,42 +39,6 @@ func TestPasswordPolicy(t *testing.T) {
 	for pw, want := range cases {
 		assert.Equal(t, want, ValidatePasswordPolicy(pw), "policy(%q)", pw)
 	}
-}
-
-// RFC 6238 appendix B test vectors (SHA1, secret "12345678901234567890"),
-// truncated to 6 digits.
-func TestTOTPRFCVectors(t *testing.T) {
-	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("12345678901234567890"))
-	vectors := map[int64]string{
-		59:          "287082",
-		1111111109:  "081804",
-		1111111111:  "050471",
-		1234567890:  "005924",
-		2000000000:  "279037",
-		20000000000: "353130",
-	}
-	for unix, want := range vectors {
-		got, err := TOTPCode(secret, unix/TOTPPeriod)
-		require.NoError(t, err)
-		assert.Equal(t, want, got, "t=%d", unix)
-	}
-}
-
-func TestVerifyTOTPSkewAndStep(t *testing.T) {
-	secret, _ := NewTOTPSecret()
-	now := time.Unix(1_800_000_000, 0)
-	cur := TOTPStep(now)
-	for _, d := range []int64{-1, 0, 1} {
-		code, _ := TOTPCode(secret, cur+d)
-		step, ok := VerifyTOTP(secret, code, now)
-		assert.True(t, ok, "drift %d", d)
-		assert.Equal(t, cur+d, step, "drift %d", d)
-	}
-	old, _ := TOTPCode(secret, cur-2)
-	_, ok := VerifyTOTP(secret, old, now)
-	assert.False(t, ok, "a code two steps old")
-	_, ok = VerifyTOTP(secret, "12345", now)
-	assert.False(t, ok, "a short code")
 }
 
 func TestSecretBox(t *testing.T) {
