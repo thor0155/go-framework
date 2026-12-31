@@ -4,7 +4,7 @@
 
 `tracing` sends a service's spans to an OpenTelemetry (OTLP) receiver such as Grafana Tempo. A span is one step of handling something, such as a request, a call, a statement or a publish, with its start, its duration and its result. The spans of one request, across every service it reaches, share a trace id and form its trace.
 
-The framework's servers, clients and stores make the spans. Each takes from wire the small interface of `tracing` it needs (`tracing.MySQLBinder`, `tracing.Messaging`, …), which the one `*tracing.Tracing` implements; nothing goes through the OpenTelemetry globals. A service built on them only adds `tracing.ProvideSet` and its configuration. Tracing is off by default: then every interface steps aside, and a service neither records spans nor passes a trace context on ([Off by default](#off-by-default)).
+The framework's servers, clients and stores make the spans. Each takes from wire the small interface of `tracing` it needs (`tracing.SQLBinder`, `tracing.Messaging`, …), which the one `*tracing.Tracing` implements; nothing goes through the OpenTelemetry globals. A service built on them only adds `tracing.ProvideSet` and its configuration. Tracing is off by default: then every interface steps aside, and a service neither records spans nor passes a trace context on ([Off by default](#off-by-default)).
 
 ```mermaid
 flowchart LR
@@ -49,7 +49,7 @@ A component takes the least it needs; `*tracing.Tracing` implements them all, an
 | `Tracers` | `Tracer(name)` | `realtime.NewServer`, an application's own spans |
 | `Propagator` | `Inject(ctx, carrier)`, `Extract(ctx, carrier)` | `outbox.NewStore`, `outbox.JetStreamHandler` |
 | `Messaging` | `StartPublish(ctx, Message)`, `StartConsume(ctx, Message)` | `outbox.JetStreamHandler`, consumers |
-| `MySQLBinder` | `OpenMySQL(dsn)` | `db.NewMysqlDB` |
+| `SQLBinder` | `OpenSQL(connector, system)` | `db.NewMysqlDB`, `postgres.New` (`db/postgres`) |
 | `RedisBinder` | `BindRedis(client)` | `db.NewRedisDB`, realtime's dedicated Redis |
 | `HTTPServerBinder` | `GinMiddleware(skip)` | `httpserver.NewGinRouter` |
 | `HTTPClientBinder` | `HTTPTransport(base)` | `httpx.WithTracing` |
@@ -72,7 +72,7 @@ Inactive, the lifecycle never initializes the component, and every interface ste
 
 | Where | Off |
 |---|---|
-| `db` | `OpenMySQL` opens the plain driver, without otelsql; `BindRedis` hooks nothing |
+| `db` | `OpenSQL` opens the plain driver, without otelsql; `BindRedis` hooks nothing |
 | `httpserver`, `grpcserver` | No middleware (`GinMiddleware` gives none), an empty server option |
 | `httpx`, `grpcx` | The transport as it was, an empty dial option |
 | `realtime`, `outbox`, consumers | No-op tracers and spans; nothing read from or written into headers and outbox rows |
@@ -120,13 +120,13 @@ Spans go out in OTLP, OpenTelemetry's standard protocol, which every receiver ta
 | `grpcx.Dial` with `GRPCDialOption` | Each call; sends the trace in the metadata | the same | client |
 | `httpx.Client` with `WithTracing` | Each call; sends the `traceparent` header | `POST /api/platform/v1/...` | client |
 | `realtime` | Each message of a type named with `Router.Trace` | `realtime SpinRequest` | server |
-| `db` (MySQL) | Each statement, transaction begin, commit and rollback, in gorm's `WithContext` context | `sql.stmt.exec`, `sql.stmt.query` (gorm prepares its statements), `sql.conn.begin_tx`, `sql.tx.commit`, … | client |
+| `db` (MySQL), `db/postgres` | Each statement, transaction begin, commit and rollback, in gorm's `WithContext` context | `sql.stmt.exec`, `sql.stmt.query` (gorm prepares its statements), `sql.conn.begin_tx`, `sql.tx.commit`, … | client |
 | `db` (Redis) | Each command and pipeline | `get`, `set`, `pipeline …` | client |
 | `outbox.JetStreamHandler` | Each publish of a message written in a trace | `send <topic>` | producer |
 | `StartConsume` | The handling of a message, a child of its publish | `process <subject>` | consumer |
 
 Nothing a span records is a value:
-- MySQL spans keep the SQL with `?`, never the arguments.
+- MySQL and PostgreSQL spans keep the SQL with `?` or `$1`, never the arguments.
 - Redis spans keep the command's name, never its keys or values.
 - HTTP spans keep the route and the URL path, not the query string's values or the body.
 
@@ -206,7 +206,7 @@ func TestClientCarriesTheTrace(t *testing.T) {
 | `New(cfg, logger)` | The `*Tracing` of cfg, a lifecycle component |
 | `Tracing.Active`, `Tracing.Close` | Whether it records and sends; sends the last spans |
 | `Disabled()`, `FromProvider(tp)` | An inactive `*Tracing`; an active one on a provider of one's own (tests) |
-| `Tracers`, `Propagator`, `Messaging`, `MySQLBinder`, `RedisBinder`, `HTTPServerBinder`, `HTTPClientBinder`, `GRPCServerBinder`, `GRPCClientBinder`, `Provider` | The interfaces ([above](#the-interfaces)) |
+| `Tracers`, `Propagator`, `Messaging`, `SQLBinder`, `RedisBinder`, `HTTPServerBinder`, `HTTPClientBinder`, `GRPCServerBinder`, `GRPCClientBinder`, `Provider` | The interfaces ([above](#the-interfaces)) |
 | `Message`, `End(span, err)` | A message for its span; ending a span with its error |
 | `Sampler(ratio)` | The sampler `New` uses |
 | `LogFields(ctx)`, `TraceID(ctx)` | The `trace_id` and `span_id` of ctx's recorded span |

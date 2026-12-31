@@ -2,17 +2,18 @@ package tracing
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"net/http"
 
 	"github.com/XSAM/otelsql"
 	"github.com/cockroachdb/errors"
 	"github.com/gin-gonic/gin"
-	_ "github.com/go-sql-driver/mysql" // the "mysql" driver OpenMySQL opens
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"google.golang.org/grpc"
@@ -24,30 +25,28 @@ import (
 // than to the global meter provider.
 var noMetrics = metricnoop.NewMeterProvider()
 
-// OpenMySQL implements MySQLBinder. Active, each statement, transaction
-// begin, commit and rollback is a client span in the trace of the context it
-// runs in (gorm's WithContext), the SQL kept with ? for the values, never
+// OpenSQL implements SQLBinder. Active, each statement, transaction begin,
+// commit and rollback is a client span in the trace of the context it runs in
+// (gorm's WithContext), the SQL kept with placeholders for the values, never
 // the values; opening connections, preparing statements and reading rows get
 // none.
-func (t *Tracing) OpenMySQL(dsn string) (*sql.DB, error) {
+func (t *Tracing) OpenSQL(c driver.Connector, system string) *sql.DB {
 	if !t.Active() {
-		db, err := sql.Open("mysql", dsn)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		return db, nil
+		return sql.OpenDB(c)
 	}
-	db, err := otelsql.Open("mysql", dsn,
+	return otelsql.OpenDB(c, t.sqlOptions(semconv.DBSystemNameKey.String(system))...)
+}
+
+// sqlOptions are otelsql's options for the database system.
+func (t *Tracing) sqlOptions(system attribute.KeyValue) []otelsql.Option {
+	return []otelsql.Option{
 		otelsql.WithTracerProvider(t.tp),
 		otelsql.WithMeterProvider(noMetrics),
-		otelsql.WithAttributes(semconv.DBSystemNameMySQL),
+		otelsql.WithAttributes(system),
 		otelsql.WithSpanOptions(otelsql.SpanOptions{
 			OmitConnResetSession: true, OmitConnPrepare: true, OmitRows: true, OmitConnectorConnect: true,
-		}))
-	if err != nil {
-		return nil, errors.WithStack(err)
+		}),
 	}
-	return db, nil
 }
 
 // BindRedis implements RedisBinder. Active, each command and pipeline is a
