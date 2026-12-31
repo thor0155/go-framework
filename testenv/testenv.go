@@ -1,7 +1,7 @@
-// Package testenv starts the MySQL, Redis and NATS containers that
+// Package testenv starts the MySQL, PostgreSQL, Redis and NATS containers that
 // integration tests need, once per test binary and only when a test asks for
-// one. The containers come from the testcontainers modules (mysql, redis,
-// nats), which wait until the server is ready. Tests that ask are skipped in
+// one. The containers come from the testcontainers modules (mysql,
+// postgres, redis, nats), which wait until the server is ready. Tests that ask are skipped in
 // -short mode and when Docker is unavailable.
 //
 //	var mysql = testenv.MySQL{Init: migrate} // zero value: mysql:8.4, empty database
@@ -24,18 +24,21 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 	tcnats "github.com/testcontainers/testcontainers-go/modules/nats"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
 // Default images.
 const (
-	MySQLImage = "mysql:8.4"
-	RedisImage = "redis:7-alpine"
-	NATSImage  = "nats:2-alpine"
+	MySQLImage    = "mysql:8.4"
+	PostgresImage = "postgres:17-alpine"
+	RedisImage    = "redis:7-alpine"
+	NATSImage     = "nats:2-alpine"
 )
 
 // StartupTimeout is how long a container may take to get ready. The modules
@@ -118,14 +121,14 @@ func (m *MySQL) DB(t *testing.T) *gorm.DB {
 		if err != nil || m.Init == nil {
 			return c, dsn, err
 		}
-		db, err := open(dsn)
+		db, err := open(mysql.Open(dsn))
 		if err != nil {
 			return c, "", err
 		}
 		defer closeDB(db)
 		return c, dsn, m.Init(db)
 	})
-	db, err := open(dsn)
+	db, err := open(mysql.Open(dsn))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +136,8 @@ func (m *MySQL) DB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func open(dsn string) (*gorm.DB, error) {
-	return gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Discard})
+func open(dialector gorm.Dialector) (*gorm.DB, error) {
+	return gorm.Open(dialector, &gorm.Config{Logger: logger.Discard})
 }
 
 func closeDB(db *gorm.DB) {
@@ -145,6 +148,57 @@ func closeDB(db *gorm.DB) {
 
 // Stop removes the container, if one was started. Call it from TestMain.
 func (m *MySQL) Stop() { m.stop() }
+
+// Postgres is a lazily started PostgreSQL container with an empty database
+// named "test", reached as the superuser "postgres".
+type Postgres struct {
+	// Image is the container image; empty means PostgresImage. An image with
+	// extensions, such as pgvector/pgvector:pg17, works too.
+	Image string
+	// Init, when set, runs once on the new database before any test gets a
+	// connection, to migrate it for example. An error fails the tests.
+	Init func(db *gorm.DB) error
+
+	env
+}
+
+// DB returns a connection to the database, starting the container on first
+// use. The connection is closed when the test ends.
+func (p *Postgres) DB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := p.start(t, func(ctx context.Context) (testcontainers.Container, string, error) {
+		c, err := tcpostgres.Run(ctx, image(p.Image, PostgresImage),
+			tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("test"), tcpostgres.WithDatabase("test"),
+			// The module does not wait. The image starts the server twice: once
+			// to create the database, then for good.
+			testcontainers.WithWaitStrategy(
+				wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+				wait.ForListeningPort("5432/tcp")),
+			startupTimeout())
+		if err != nil {
+			return c, "", err
+		}
+		dsn, err := c.ConnectionString(ctx, "sslmode=disable", "timezone=UTC")
+		if err != nil || p.Init == nil {
+			return c, dsn, err
+		}
+		db, err := open(postgres.Open(dsn))
+		if err != nil {
+			return c, "", err
+		}
+		defer closeDB(db)
+		return c, dsn, p.Init(db)
+	})
+	db, err := open(postgres.Open(dsn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeDB(db) })
+	return db
+}
+
+// Stop removes the container, if one was started. Call it from TestMain.
+func (p *Postgres) Stop() { p.stop() }
 
 // Redis is a lazily started Redis container.
 type Redis struct {

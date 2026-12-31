@@ -16,8 +16,8 @@ Requires Go 1.27.5+.
 | `config` | YAML configuration (viper) with `${ENV:default}` placeholders; build information set with `-ldflags` |
 | `logger` | zap logger from configuration |
 | `cmder` | cobra subcommands run as a lifecycle server ([README](cmder/README.md)) |
-| `migrator` | `migrate` subcommand for gormigrate (MySQL) migrations; MongoDB's are `migrator/mongomigrator` (`Set`, or `AllSet` with gorm's) |
-| `db` | MySQL (gorm) and Redis connections as lifecycle components; MongoDB is `db/mongodb`, so a program without it does not build its driver, and `db/mongodb/mongodbtest` its container for tests ([README](db/README.md)) |
+| `migrator` | `migrate` subcommand for gormigrate (MySQL or PostgreSQL) migrations; MongoDB's are `migrator/mongomigrator` (`Set`, or `AllSet` with gorm's) |
+| `db` | MySQL (gorm) and Redis connections as lifecycle components; PostgreSQL (gorm) is `db/postgres` and MongoDB is `db/mongodb`, so a program without them does not build their drivers, and `db/mongodb/mongodbtest` its container for tests ([README](db/README.md)) |
 | `mq` | NATS connection and its JetStream context as a lifecycle component ([README](mq/README.md)) |
 | `outbox` | Transactional outbox: write byte payloads in the business transaction, hand them to a Handler (JetStream, deduplicated by message ID, or your own) at least once; Store scopes give parts of a service their own topics and Worker; handled rows are purged ([README](outbox/README.md)) |
 | `httpserver` | gin engine as a lifecycle server: CORS, trusted proxies, route registration, health endpoints, request metrics at `/metrics` ([README](httpserver/README.md)) |
@@ -25,14 +25,14 @@ Requires Go 1.27.5+.
 | `grpcserver` | gRPC server as a lifecycle server: service registration, the health service, optional reflection, default interceptors (metrics, logging, panic recovery, errors to statuses, [protovalidate](https://github.com/bufbuild/protovalidate)) from [go-grpc-middleware](https://github.com/grpc-ecosystem/go-grpc-middleware), the application's own after them, connection age for load balancing, graceful shutdown ([README](grpcserver/README.md)) |
 | `grpcx` | gRPC conventions matching `httpx`: errorx codes carried in statuses (both ways), the internal token as a server interceptor and as client credentials, and a client connection (`Dial`) that tells refusals from unknown outcomes and closes with the lifecycle; `WithMetrics` counts its calls ([README](grpcx/README.md)) |
 | `metrics` | A process's Prometheus metrics as one object, `Registry` (wire: `metrics.ProvideSet`), which the application extends with metrics of its own: gRPC server and client calls by method and code with their time ([go-grpc-middleware's provider](https://github.com/grpc-ecosystem/go-grpc-middleware/tree/main/providers/prometheus)), HTTP requests by method, route pattern and status, started and finished, with their time and body sizes, the Go runtime and the process; `httpserver` serves them at `/metrics` ([README](metrics/README.md)) |
-| `tracing` | OpenTelemetry traces sent over OTLP (to Grafana Tempo, say) as a lifecycle component (wire: `tracing.ProvideSet`): `httpserver`, `grpcserver`, `grpcx`, `httpx`, the realtime message types named with `Router.Trace`, MySQL and Redis (`db`), the outbox's publishes and the consumers' `StartConsume` make the spans, each through the small interface of the one `*tracing.Tracing` it takes from wire and carry the trace from service to service; the framework's log lines carry its `trace_id`; background work starts no trace; `tracingtest` records spans in tests ([README](tracing/README.md)) |
+| `tracing` | OpenTelemetry traces sent over OTLP (to Grafana Tempo, say) as a lifecycle component (wire: `tracing.ProvideSet`): `httpserver`, `grpcserver`, `grpcx`, `httpx`, the realtime message types named with `Router.Trace`, MySQL and Redis (`db`), PostgreSQL (`db/postgres`), the outbox's publishes and the consumers' `StartConsume` make the spans, each through the small interface of the one `*tracing.Tracing` it takes from wire and carry the trace from service to service; the framework's log lines carry its `trace_id`; background work starts no trace; `tracingtest` records spans in tests ([README](tracing/README.md)) |
 | `errorx` | Error codes attached to errors |
 | `authx` | Ed25519-signed JWT access tokens with a revocable token version |
 | `security` | Password hashing, secret encryption, random tokens, secret files; `security/otp` one-time passwords: TOTP (RFC 6238 on [pquerna/otp](https://github.com/pquerna/otp), with the matched step for replay checks) and codes sent to an address (hashed, counted attempts, expiry, resend cooldown) ([README](security/otp/README.md)); `security/keygen` creates secrets as files (key pairs, random keys, TOTP secrets, NATS passwords and NKEYs), each only when it is not there yet ([README](security/keygen/README.md)) |
 | `realtime` | Transport-agnostic realtime messaging: WebSocket or WebTransport, NATS / Redis / local broker, presence ([README](realtime/README.md)) |
 | `ticker` | Run a function periodically as a lifecycle server |
 | `coroutine` | Run handlers over items phase by phase, concurrently within a phase |
-| `testenv` | For tests: MySQL, Redis and NATS (JetStream) containers (the testcontainers modules) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; each may take `StartupTimeout` (3 minutes) to get ready; skipped in `-short` mode or without Docker ([README](testenv/README.md)) |
+| `testenv` | For tests: MySQL, PostgreSQL, Redis and NATS (JetStream) containers (the testcontainers modules) started once per test binary on first use, with an optional image and a one-time database Init such as migrations; each may take `StartupTimeout` (3 minutes) to get ready; skipped in `-short` mode or without Docker ([README](testenv/README.md)) |
 | `utils/...` | Small helpers: `cachetime`, `gormtool`, `mongotool`, `nettool`, `slicetool` |
 
 ## Getting started
@@ -119,7 +119,7 @@ func GenLogger(configHelper config.ConfigHelper) (*zap.Logger, error) {
 
 func GenLifecycle(log *zap.Logger, configHelper config.ConfigHelper) (*obj.Lifecycle, error) {
 	wire.Build(
-		db.ProvideSet,         // MySQL, Redis: components in phase 1 (MongoDB: mongodb.ProvideSet)
+		db.ProvideSet,         // MySQL, Redis: components in phase 1 (PostgreSQL: postgres.ProvideSet; MongoDB: mongodb.ProvideSet)
 		metrics.ProvideSet,    // the process's metrics, served at /metrics
 		httpserver.ProvideSet, // gin engine and HTTP server
 		handler.ProvideSet,    // the service's routes
@@ -179,7 +179,7 @@ func ProvideRouterRegistries(h *Hello) httpserver.RouterRegistries {
 
 `db.MysqlDB` comes from `db.ProvideSet`. Wire builds every object before the lifecycle runs, and the MySQL connection only opens in `Init`. So keep the `db.MysqlDB` and call `Session()` when a request arrives; a `*gorm.DB` taken in a constructor would be nil. Every server also answers `/healthz`, `/readyz` and `/livez`.
 
-For a transaction that concurrent requests can contend on, use `db.Transaction` in place of `gorm.DB.Transaction`: it runs the whole transaction again when MySQL rolls it back for a deadlock (1213) or a lock wait timeout (1205), three tries in all by default, waiting with exponential backoff and jitter ([cenkalti/backoff](https://github.com/cenkalti/backoff)) in between. The function may run more than once, so it must have no effect outside the transaction; inside a transaction already, it runs once and the error goes up to the outermost one.
+For a transaction that concurrent requests can contend on, use `db.Transaction` in place of `gorm.DB.Transaction`: it runs the whole transaction again when MySQL rolls it back for a deadlock (1213) or a lock wait timeout (1205), or PostgreSQL for a deadlock (40P01) or a serialization failure (40001), three tries in all by default, waiting with exponential backoff and jitter ([cenkalti/backoff](https://github.com/cenkalti/backoff)) in between. The function may run more than once, so it must have no effect outside the transaction; inside a transaction already, it runs once and the error goes up to the outermost one.
 
 ```go
 err := db.Transaction(h.mysql.Session().WithContext(ctx), func(tx *gorm.DB) error {
@@ -269,7 +269,7 @@ go build -ldflags "-X 'github.com/thor0155/go-framework/config.appName=my-servic
 task check     # gofmt, go vet, go test (what CI runs)
 ```
 
-Tests that need MySQL, Redis or NATS start a container with `testenv` on first use, so they need Docker; `go test -short ./...` skips them. Tests assert with testify (`require` and `assert`) rather than helpers of their own.
+Tests that need MySQL, PostgreSQL, Redis or NATS start a container with `testenv` on first use, so they need Docker; `go test -short ./...` skips them. Tests assert with testify (`require` and `assert`) rather than helpers of their own.
 
 To work on the framework and a service together, point the service's `go.work` at a local checkout:
 

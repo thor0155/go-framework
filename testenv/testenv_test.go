@@ -25,6 +25,11 @@ var (
 		inits.Add(1)
 		return db.Exec("CREATE TABLE seeded (id INT PRIMARY KEY)").Error
 	}}
+	pgInits     atomic.Int32
+	postgresEnv = Postgres{Init: func(db *gorm.DB) error {
+		pgInits.Add(1)
+		return db.Exec("CREATE TABLE seeded (id INT PRIMARY KEY)").Error
+	}}
 	redisEnv Redis
 	natsEnv  NATS
 )
@@ -32,6 +37,7 @@ var (
 func TestMain(m *testing.M) {
 	code := m.Run()
 	mysqlEnv.Stop()
+	postgresEnv.Stop()
 	redisEnv.Stop()
 	natsEnv.Stop()
 	os.Exit(code)
@@ -49,6 +55,20 @@ func TestMySQLDefaultImage(t *testing.T) {
 	var version string
 	require.NoError(t, mysqlEnv.DB(t).Raw("SELECT VERSION()").Scan(&version).Error)
 	assert.Regexp(t, `^8\.4`, version)
+}
+
+func TestPostgresInitRunsOnce(t *testing.T) {
+	for range 2 {
+		var n int64
+		require.NoError(t, postgresEnv.DB(t).Table("seeded").Count(&n).Error)
+	}
+	assert.EqualValues(t, 1, pgInits.Load(), "Init runs once")
+}
+
+func TestPostgresDefaultImage(t *testing.T) {
+	var version string
+	require.NoError(t, postgresEnv.DB(t).Raw("SHOW server_version").Scan(&version).Error)
+	assert.Regexp(t, `^17\.`, version)
 }
 
 func TestRedisClient(t *testing.T) {

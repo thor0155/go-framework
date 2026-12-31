@@ -4,7 +4,7 @@
 
 `tracing` 把服務的 span 送到 OpenTelemetry（OTLP）的接收端，例如 Grafana Tempo。span 是處理一件事的其中一步，例如一個請求、一次呼叫、一條 SQL 或一次發佈，記錄它的開始時間、耗時與結果。同一個請求在各服務留下的 span 共用一個 trace id，合起來就是它的 trace。
 
-span 由框架的 server、client 與 store 產生。各元件透過 wire 取得自己需要的 `tracing` 小介面（`tracing.MySQLBinder`、`tracing.Messaging` 等），全部由同一個 `*tracing.Tracing` 實作；不經過 OpenTelemetry 的全域物件。使用它們的服務只要加入 `tracing.ProvideSet` 與設定即可。tracing 預設關閉：此時每個介面都直接跳過，服務既不記錄 span，也不傳遞 trace context（[預設關閉](#預設關閉)）。
+span 由框架的 server、client 與 store 產生。各元件透過 wire 取得自己需要的 `tracing` 小介面（`tracing.SQLBinder`、`tracing.Messaging` 等），全部由同一個 `*tracing.Tracing` 實作；不經過 OpenTelemetry 的全域物件。使用它們的服務只要加入 `tracing.ProvideSet` 與設定即可。tracing 預設關閉：此時每個介面都直接跳過，服務既不記錄 span，也不傳遞 trace context（[預設關閉](#預設關閉)）。
 
 ```mermaid
 flowchart LR
@@ -49,7 +49,7 @@ func provideObjects(..., tr tracing.Objects) obj.Objects { ... append(results, t
 | `Tracers` | `Tracer(name)` | `realtime.NewServer`、應用程式自己的 span |
 | `Propagator` | `Inject(ctx, carrier)`、`Extract(ctx, carrier)` | `outbox.NewStore`、`outbox.JetStreamHandler` |
 | `Messaging` | `StartPublish(ctx, Message)`、`StartConsume(ctx, Message)` | `outbox.JetStreamHandler`、消費端 |
-| `MySQLBinder` | `OpenMySQL(dsn)` | `db.NewMysqlDB` |
+| `SQLBinder` | `OpenSQL(connector, system)` | `db.NewMysqlDB`、`postgres.New`（`db/postgres`） |
 | `RedisBinder` | `BindRedis(client)` | `db.NewRedisDB`、realtime 的專用 Redis |
 | `HTTPServerBinder` | `GinMiddleware(skip)` | `httpserver.NewGinRouter` |
 | `HTTPClientBinder` | `HTTPTransport(base)` | `httpx.WithTracing` |
@@ -72,7 +72,7 @@ c := httpx.NewClient(baseURL, timeout, httpx.WithTracing(tr))           // tr tr
 
 | 位置 | 關閉時 |
 |---|---|
-| `db` | `OpenMySQL` 用原本的 driver 開啟，不經過 otelsql；`BindRedis` 不掛任何 hook |
+| `db` | `OpenSQL` 用原本的 driver 開啟，不經過 otelsql；`BindRedis` 不掛任何 hook |
 | `httpserver`、`grpcserver` | 沒有 middleware（`GinMiddleware` 回傳空的），server option 是空的 |
 | `httpx`、`grpcx` | transport 維持原樣，dial option 是空的 |
 | `realtime`、`outbox`、消費端 | noop tracer 與 span；不從 header 與 outbox 資料列讀取或寫入任何東西 |
@@ -120,13 +120,13 @@ span 以 OTLP（OpenTelemetry 的標準協定）送出，每種接收端收的�
 | `grpcx.Dial` 帶 `GRPCDialOption` | 每次呼叫；在 metadata 帶上 trace | 同上 | client |
 | `httpx.Client` 帶 `WithTracing` | 每次呼叫；送出 `traceparent` header | `POST /api/platform/v1/...` | client |
 | `realtime` | 以 `Router.Trace` 指名的訊息類型，每則訊息一個 | `realtime SpinRequest` | server |
-| `db`（MySQL） | 每條 SQL、交易的開始、commit 與 rollback，使用 gorm `WithContext` 的 context | `sql.stmt.exec`、`sql.stmt.query`（gorm 會 prepare 語句）、`sql.conn.begin_tx`、`sql.tx.commit` 等 | client |
+| `db`（MySQL）、`db/postgres` | 每條 SQL、交易的開始、commit 與 rollback，使用 gorm `WithContext` 的 context | `sql.stmt.exec`、`sql.stmt.query`（gorm 會 prepare 語句）、`sql.conn.begin_tx`、`sql.tx.commit` 等 | client |
 | `db`（Redis） | 每個指令與 pipeline | `get`、`set`、`pipeline …` | client |
 | `outbox.JetStreamHandler` | 在 trace 中寫入的訊息，每次發佈一個 | `send <topic>` | producer |
 | `StartConsume` | 處理一則訊息，是發佈端 span 的子 span | `process <subject>` | consumer |
 
 span 不記錄任何值：
-- MySQL 的 span 只保留帶 `?` 的 SQL，不記參數。
+- MySQL 與 PostgreSQL 的 span 只保留帶 `?` 或 `$1` 的 SQL，不記參數。
 - Redis 的 span 只保留指令名稱，不記 key 與值。
 - HTTP 的 span 只保留路由與 URL 路徑，不記 query string 的值與 body。
 
@@ -206,7 +206,7 @@ func TestClientCarriesTheTrace(t *testing.T) {
 | `New(cfg, logger)` | 依 cfg 建立的 `*Tracing`，也是 lifecycle 元件 |
 | `Tracing.Active`、`Tracing.Close` | 是否記錄並送出；送出最後的 span |
 | `Disabled()`、`FromProvider(tp)` | 未啟用的 `*Tracing`；用自己的 provider 建立啟用中的 `*Tracing`（測試用） |
-| `Tracers`、`Propagator`、`Messaging`、`MySQLBinder`、`RedisBinder`、`HTTPServerBinder`、`HTTPClientBinder`、`GRPCServerBinder`、`GRPCClientBinder`、`Provider` | 各介面（[見上方](#介面)） |
+| `Tracers`、`Propagator`、`Messaging`、`SQLBinder`、`RedisBinder`、`HTTPServerBinder`、`HTTPClientBinder`、`GRPCServerBinder`、`GRPCClientBinder`、`Provider` | 各介面（[見上方](#介面)） |
 | `Message`、`End(span, err)` | 描述訊息給它的 span 用；結束 span 並記下錯誤 |
 | `Sampler(ratio)` | `New` 使用的 sampler |
 | `LogFields(ctx)`、`TraceID(ctx)` | ctx 中已記錄 span 的 `trace_id` 與 `span_id` |

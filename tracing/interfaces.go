@@ -3,6 +3,7 @@ package tracing
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -46,9 +47,11 @@ type Messaging interface {
 	StartConsume(ctx context.Context, m Message) (context.Context, trace.Span)
 }
 
-// MySQLBinder opens MySQL. Inactive: the plain driver.
-type MySQLBinder interface {
-	OpenMySQL(dsn string) (*sql.DB, error)
+// SQLBinder opens a database through its database/sql driver's connector, so
+// that this package builds no driver. system is the OpenTelemetry name of the
+// database ("mysql", "postgresql"). Inactive: the plain connector.
+type SQLBinder interface {
+	OpenSQL(c driver.Connector, system string) *sql.DB
 }
 
 // RedisBinder hooks a Redis client. Inactive: no hook.
@@ -87,7 +90,7 @@ type Provider interface {
 	Tracers
 	Propagator
 	Messaging
-	MySQLBinder
+	SQLBinder
 	RedisBinder
 	HTTPServerBinder
 	HTTPClientBinder

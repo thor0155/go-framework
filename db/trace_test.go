@@ -31,7 +31,7 @@ func attr(s sdktrace.ReadOnlySpan, key string) (string, bool) {
 
 // mysqlComponent is the db component on the test container's database,
 // opened through tr.
-func mysqlComponent(t *testing.T, tr tracing.MySQLBinder) db.MysqlDB {
+func mysqlComponent(t *testing.T, tr tracing.SQLBinder) db.MysqlDB {
 	t.Helper()
 	dsn, err := mysql.ParseDSN(mysqlEnv.DB(t).Dialector.(*gormmysql.Dialector).DSN)
 	require.NoError(t, err)
