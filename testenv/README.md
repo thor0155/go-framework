@@ -1,8 +1,8 @@
-# testenv: MySQL, Redis and NATS for integration tests
+# testenv: MySQL, PostgreSQL, Redis and NATS for integration tests
 
 [繁體中文](README.zh-TW.md)
 
-`testenv` starts the containers that integration tests need: MySQL, Redis, and NATS with JetStream. Each container starts once per test binary, and only when a test first asks for it. The containers come from the [testcontainers](https://golang.testcontainers.org) modules, which wait until the server is ready.
+`testenv` starts the containers that integration tests need: MySQL, PostgreSQL, Redis, and NATS with JetStream. Each container starts once per test binary, and only when a test first asks for it. The containers come from the [testcontainers](https://golang.testcontainers.org) modules, which wait until the server is ready.
 
 ```go
 var mysql = testenv.MySQL{Init: migrate} // zero value: mysql:8.4, empty database "test"
@@ -29,6 +29,7 @@ func migrate(db *gorm.DB) error { // runs once, before any test gets a connectio
 | Type | Gives | Default image | Notes |
 |---|---|---|---|
 | `MySQL` | `DB(t)`: a `*gorm.DB` on the database `test`, as root | `mysql:8.4` | `Init` runs once on the new database (migrations, say); an error fails the tests |
+| `Postgres` | `DB(t)`: a `*gorm.DB` on the database `test`, as the superuser `postgres` | `postgres:17-alpine` | `Init` as MySQL's; `Image` may be one with extensions, such as `pgvector/pgvector:pg17` |
 | `Redis` | `Client(t)`: a `redis.UniversalClient` | `redis:7-alpine` | |
 | `NATS` | `URL(t)`: `nats://host:port` | `nats:2-alpine` | JetStream on, in the container's memory: gone with it |
 
@@ -46,7 +47,8 @@ Set `Image` to use another image. Connections and clients close when the test en
 | Name | Use |
 |---|---|
 | `MySQL`, `DB`, `Stop` | A MySQL database |
+| `Postgres`, `DB`, `Stop` | A PostgreSQL database |
 | `Redis`, `Client`, `Stop` | A Redis server |
 | `NATS`, `URL`, `Stop` | A NATS server with JetStream |
-| `MySQLImage`, `RedisImage`, `NATSImage` | The default images |
+| `MySQLImage`, `PostgresImage`, `RedisImage`, `NATSImage` | The default images |
 | `StartupTimeout` | How long a container may take to get ready |

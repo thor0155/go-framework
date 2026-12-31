@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/thor0155/go-framework/config"
 	"github.com/thor0155/go-framework/obj"
 	"github.com/thor0155/go-framework/tracing"
@@ -29,7 +30,7 @@ type mysqlDB struct {
 	client  *gorm.DB
 	conn    *sql.DB
 	cfg     *MySQLConfig
-	tracing tracing.MySQLBinder
+	tracing tracing.SQLBinder
 	name    string
 }
 
@@ -63,10 +64,11 @@ func (s *mysqlDB) Init() (err error) {
 	s.logger.Sugar().Debugf("dsn: %s", strings.Replace(dsn, ":"+password+"@", ":***@", 1))
 
 	// refer https://github.com/go-sql-driver/mysql#dsn-data-source-name for details
-	sqlDB, err := s.tracing.OpenMySQL(dsn)
+	connector, err := mysqldriver.MySQLDriver{}.OpenConnector(dsn)
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	sqlDB := s.tracing.OpenSQL(connector, "mysql")
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB}), &gorm.Config{
 		// SkipDefaultTransaction: true,
 		PrepareStmt: true,
@@ -113,7 +115,7 @@ func (s *mysqlDB) Name() string {
 // NewMysqlDB opens the database of cfg in Init, through tr (package
 // tracing): traced when tracing is active, the plain driver otherwise. nil
 // means tracing.Disabled.
-func NewMysqlDB(cfg *MySQLConfig, tr tracing.MySQLBinder, logger *zap.Logger) MysqlDB {
+func NewMysqlDB(cfg *MySQLConfig, tr tracing.SQLBinder, logger *zap.Logger) MysqlDB {
 	if tr == nil {
 		tr = tracing.Disabled()
 	}

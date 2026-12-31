@@ -16,12 +16,31 @@ const (
 	errDeadlock        = 1213 // ER_LOCK_DEADLOCK
 )
 
+// PostgreSQL SQLSTATEs after which the whole transaction can run again.
+const (
+	stateSerializationFailure = "40001"
+	stateDeadlockDetected     = "40P01"
+)
+
 // Retryable reports whether err, or an error it wraps, is a MySQL deadlock
-// (1213) or lock wait timeout (1205): a failure of the transaction's timing,
-// not of its logic, which running the whole transaction again can get past.
+// (1213) or lock wait timeout (1205), or a PostgreSQL deadlock (40P01) or
+// serialization failure (40001): a failure of the transaction's timing, not
+// of its logic, which running the whole transaction again can get past.
 func Retryable(err error) bool {
 	var me *mysql.MySQLError
-	return errors.As(err, &me) && (me.Number == errDeadlock || me.Number == errLockWaitTimeout)
+	if errors.As(err, &me) {
+		return me.Number == errDeadlock || me.Number == errLockWaitTimeout
+	}
+	// pgx's *pgconn.PgError, without building pgx into every program
+	var pe interface {
+		error
+		SQLState() string
+	}
+	if errors.As(err, &pe) {
+		state := pe.SQLState()
+		return state == stateSerializationFailure || state == stateDeadlockDetected
+	}
+	return false
 }
 
 // TxOption changes how [Transaction] retries.
@@ -50,7 +69,8 @@ func TxBackoff(d time.Duration) TxOption {
 // wait timeout ([Retryable]). InnoDB resolves a deadlock by rolling back one
 // of the transactions, and the MySQL manual asks applications to be ready to
 // retry one: under concurrency it happens even when every transaction locks
-// in a sound order.
+// in a sound order. PostgreSQL does the same with deadlocks, and with
+// serialization failures at the stricter isolation levels.
 //
 // fn may run more than once, so it must have no effect outside the
 // transaction (no messages sent, no shared state changed) before it returns;

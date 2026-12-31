@@ -11,6 +11,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thor0155/go-framework/db"
@@ -37,6 +38,9 @@ func TestRetryable(t *testing.T) {
 	assert.True(t, db.Retryable(errors.Wrap(deadlock, "settle")), "wrapped")
 	assert.True(t, db.Retryable(&mysql.MySQLError{Number: 1205}), "lock wait timeout")
 	assert.False(t, db.Retryable(&mysql.MySQLError{Number: 1062}), "duplicate entry")
+	assert.True(t, db.Retryable(errors.Wrap(&pgconn.PgError{Code: "40P01"}, "settle")), "PostgreSQL deadlock")
+	assert.True(t, db.Retryable(&pgconn.PgError{Code: "40001"}), "PostgreSQL serialization failure")
+	assert.False(t, db.Retryable(&pgconn.PgError{Code: "23505"}), "PostgreSQL unique violation")
 	assert.False(t, db.Retryable(errors.New("boom")))
 	assert.False(t, db.Retryable(nil))
 }
